@@ -96,6 +96,7 @@ if __name__ == "__main__":
 class ClaudeInputStateTest(unittest.TestCase):
     def test_real_screens(self):
         for name, want in (("claude_empty_placeholder.ansi", "empty"), ("claude_empty_after_reply.ansi", "empty"),
+                           ("claude_busy_empty_v2_1_352.ansi", "empty"),  # Claude Code 2.1.352, working, empty box
                            ("claude_draft.ansi", "draft"), ("claude_pasted.ansi", "draft"),
                            ("claude_slash_menu.ansi", "blocked"), ("claude_trust.ansi", "blocked")):
             with self.subTest(name):
