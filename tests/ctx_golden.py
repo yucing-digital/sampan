@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from sampan import doctor, status, update
+from sampan import doctor, resources, status, update
 from sampan.registry import Row, write_rows
 from tests.fakes import FakeRunner
 from tests.helpers import TOML, make_env
@@ -25,12 +25,14 @@ def render():
     try:
         cfg = make_env(tmp, TOML)
         write_rows(cfg.registry_path, [Row("s1", "claude", "alice", "x1", "/c", id=ID)], "t", cfg.history_dir)
-        with mock.patch.object(update, "current_version", lambda: "0.37.0"):
+        # the count limit comes from the machine's RAM: pin the platform so the fake runner (no sysctl answer) gives the same
+        # "RAM unknown" everywhere, and a Linux runner does not read its own /proc or sysconf (CI saw 15 where the file says 4)
+        with mock.patch.object(update, "current_version", lambda: "0.37.0"), mock.patch.object(resources, "PLATFORM", "darwin"):
             checks = doctor.run_checks(cfg, FakeRunner(), now=NOW, uid=os.getuid(), sampan_path="/x/sampan",
                                        which=lambda n: f"/bin/{n}", env={"PATH": "/usr/bin"}, platform="linux",
                                        current="0.37.0", latest_fn=lambda: "0.37.0")
-        lines = []
-        status.cmd_status(cfg, FakeRunner(), lines.append)
+            lines = []
+            status.cmd_status(cfg, FakeRunner(), lines.append)
         lines = [ln.split("｜記憶體")[0] for ln in lines]  # memory and load change from run to run
         raw = {"doctor": [[c.level, c.title, c.detail] for c in checks], "status": lines}
         return _norm(raw, str(tmp))
