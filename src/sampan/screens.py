@@ -303,7 +303,7 @@ def parse_prompt(screen, agent):
 
 
 def _claude_at_trust(screen):
-    """Claude trust prompt at the bottom of the screen: the menu ends in "Enter to confirm", or (older screen, no
+    """Claude trust prompt at the bottom of the screen: the menu ends in "Enter to confirm" (or "enter to confirm", Claude Code 2.1.352), or (older screen, no
     footer) the "trust this folder" option is within the last two lines. A prompt under later output is neither."""
     p = parse_prompt(screen, "claude")
     if p is not None:
