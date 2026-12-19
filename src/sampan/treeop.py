@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import time
+import traceback
 from dataclasses import replace
 from datetime import timezone
 
@@ -267,6 +268,7 @@ def run_stop(cfg, run, did, out, *, now_fn=clock.now_dt, sleep=time.sleep, stop_
                 rt.add_event("target", target_id, "stop", finished)
             tree.edit_runtime(cfg.state_dir, fn, now=finished)
         except Exception as e:  # noqa: BLE001  the session is stopped: say it, and say what was lost
+            _trace(did, "停好了但沒記下是誰停的")
             note = f"（停好了，但沒記下是你停的：{e}；之後 restore_child 接不回，要由人接回）"
         _done(cfg, did, finished, f"已停止 {name}{note}")
         _log(cfg, f"tree stop_child {name}#{target_id[:8]} 結果=ok {note}")
@@ -277,6 +279,7 @@ def run_stop(cfg, run, did, out, *, now_fn=clock.now_dt, sleep=time.sleep, stop_
         out(f"❌ {e}")
         return 2
     except Exception as e:  # noqa: BLE001  whatever it was, the record must not stay `sent` for ever
+        _trace(did, "停止時的意外")
         _fail(cfg, did, now_fn(), f"停止時出了意外：{type(e).__name__}: {e}")
         _log(cfg, f"tree stop_child #{target_id[:8]} 結果=拒絕：意外 {type(e).__name__}")
         return 2
@@ -445,9 +448,29 @@ def run_restore(cfg, run, did, out, *, now_fn=clock.now_dt, sleep=time.sleep, mo
     return 0 if d.state == "done" else 2
 
 
+def _trace(did, what):
+    """Write the exception being handled to stderr, which spawn_helper points at tree-op.log (it was empty when a stop was
+    failed 12/19 and nothing said why). Never raises."""
+    try:
+        sys.stderr.write(f"{clock.now_dt().isoformat(timespec='seconds')} tree-op {did} pid {os.getpid()} {what}\n"
+                         f"{traceback.format_exc()}")
+        sys.stderr.flush()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def run(cfg, run_, did, out, **kw):
     """`sampan tree-op run <id>`: whichever op the record is."""
-    rec = next((x for x in dispatch.load(cfg.state_dir, ids=[did]) if x.id == did), None)
-    if rec is not None and rec.extra.get("wake") and rec.extra.get("tree"):
-        return run_restore(cfg, run_, did, out, **kw)
-    return run_stop(cfg, run_, did, out, **kw)
+    try:
+        sys.stderr.write(f"{clock.now_dt().isoformat(timespec='seconds')} tree-op {did} pid {os.getpid()} 開始\n")
+        sys.stderr.flush()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        rec = next((x for x in dispatch.load(cfg.state_dir, ids=[did]) if x.id == did), None)
+        if rec is not None and rec.extra.get("wake") and rec.extra.get("tree"):
+            return run_restore(cfg, run_, did, out, **kw)
+        return run_stop(cfg, run_, did, out, **kw)
+    except BaseException:
+        _trace(did, "沒處理的例外")
+        raise

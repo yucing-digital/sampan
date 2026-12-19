@@ -100,6 +100,16 @@ class RecordTest(GateBase):
         got = next(x for x in again if x.id == d.id)
         self.assertEqual((got.state, got.reply), ("done", "已停止 w1"))
 
+    def test_a_stop_that_did_not_complete_does_not_turn_a_lost_record_into_done(self):
+        # _done runs only after the stop really finished; a helper that stopped for any other reason fails the record itself
+        import os
+        d = self.make_op()
+        treeop._set_helper(self.cfg, d.id, os.getpid(), "start")
+        self.advance(d.id, NOW + timedelta(minutes=5), helper_alive=False)
+        treeop._fail(self.cfg, d.id, NOW + timedelta(minutes=6), "沒有停成")  # no-op: the record is no longer `sent`
+        got = next(x for x in dispatch.load(self.cfg.state_dir) if x.id == d.id)
+        self.assertEqual((got.state, got.reason.startswith(treeop.LOST)), ("failed", True))
+
     def test_a_success_from_someone_else_or_over_another_failure_changes_nothing(self):
         d = self.make_op()
         treeop._set_helper(self.cfg, d.id, 4242, "start")  # not this process
@@ -276,6 +286,31 @@ class HelperTest(GateBase):
         self.assertEqual(self.go(stop_fn=boom), 2)
         self.assertEqual(self.record().state, "failed")
         self.assertNotIn("stopping", self.runtime().targets.get(S2, {}))
+
+    def test_an_unexpected_error_leaves_its_traceback_for_tree_op_log(self):
+        import contextlib
+        import io
+
+        def boom(*a, **k):
+            raise RuntimeError("kaboom")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(self.go(stop_fn=boom), 2)
+        self.assertIn("kaboom", err.getvalue())
+        self.assertIn("Traceback", err.getvalue())
+        self.assertIn(self.record().id, err.getvalue())
+
+    def test_run_writes_a_start_line_and_the_trace_of_what_escapes(self):
+        import contextlib
+        import io
+        d = self.record()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), mock.patch.object(treeop, "run_stop", side_effect=ValueError("escaped")):
+            with self.assertRaises(ValueError):
+                treeop.run(self.cfg, FakeRunner(strict=True), d.id, lambda *_: None)
+        self.assertIn(f"tree-op {d.id}", err.getvalue())
+        self.assertIn("開始", err.getvalue())
+        self.assertIn("escaped", err.getvalue())
 
     def test_a_stop_that_worked_but_could_not_be_recorded_says_so(self):
         with mock.patch.object(treegate, "stop_record", side_effect=OSError("disk")):
