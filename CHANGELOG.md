@@ -3,6 +3,11 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **A model per Codex session**: `sampan new … codex --model X`, the MCP `new_session` `model` and `sampan model <codex session> X` are no longer refused. The launch line gets `-m X` (a reattach is `codex resume <id> -m X`); with no model set the line is exactly as before and `~/.codex/config.toml` decides. Restart, restore, switch and move carry the row's model as they do for Claude. A new Codex session is registered only after its first prompt, so sampan tells you to run `sampan model <name> X` once it is.
+
 ## [0.39.0] - 2026-12-19
 
 ### Changed

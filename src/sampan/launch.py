@@ -57,8 +57,10 @@ def claude_argv(profile, *, resume=None, session_id=None, name=None, remote_cont
     return argv + list(extra)
 
 
-def codex_argv(*, resume=None, extra=()):
-    return ["codex", *(["resume", resume] if resume else []), *extra]
+def codex_argv(*, resume=None, extra=(), model=None):
+    # `codex resume <id> -m <model>` is accepted (codex-cli 0.179 `resume --help`); without a model nothing is added,
+    # so ~/.codex/config.toml decides, as before
+    return ["codex", *(["resume", resume] if resume else []), *(["-m", model] if model else []), *extra]
 
 
 def shell_command(argv, *, env_set, env_unset=(), cwd=None, prompt_file=None):
@@ -91,7 +93,7 @@ def launch_line(cfg, agent, profile_name, *, resume=None, session_id=None, cwd=N
     if agent == "codex":
         # when resuming from another directory Codex asks whether to use the recorded directory or the current one; an explicit -C avoids the question
         extra = ("-C", cwd) if cwd else ()
-        return shell_command(codex_argv(resume=resume, extra=extra), env_set=codex_env(cfg), cwd=cwd, prompt_file=prompt_file)
+        return shell_command(codex_argv(resume=resume, extra=extra, model=model), env_set=codex_env(cfg), cwd=cwd, prompt_file=prompt_file)
     profile = cfg.profiles[profile_name]
     argv = claude_argv(profile, resume=resume, session_id=session_id, name=name,
                        remote_control=name if name and remote_control_on(profile) else None, model=model)

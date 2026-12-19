@@ -841,7 +841,7 @@ class NewSessionToolTest(Base):
         schema = {t["name"]: t for t in mcp_server.tools_list(True)}["new_session"]["inputSchema"]
         self.assertEqual(schema["properties"]["model"]["type"], "string")
         self.assertNotIn("model", schema["required"])
-        for word in ("--model", "只影響這個 session", "Codex 不適用"):
+        for word in ("--model", "只影響這個 session", "Codex 的 -m"):
             self.assertIn(word, schema["properties"]["model"]["description"])
         seen = []
 

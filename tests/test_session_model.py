@@ -13,7 +13,7 @@ from sampan.registry import Observed, RegistryError, Row, load_rows, merge, writ
 from sampan.send import TERMINAL
 from sampan.session_run import MODEL_MAX, cmd_model, cmd_new, model_problem
 from sampan.steps import launch_cmd
-from tests.fakes import FakeRunner
+from tests.fakes import FakeRunner, cp
 from tests.helpers import make_env, status_row
 from tests.test_session_run import Base as RunBase
 
@@ -103,7 +103,10 @@ class LaunchTest(unittest.TestCase):
         line = launch_line(self.cfg, "claude", "alice", resume=A, name="x", cwd="/c", model="sonnet[1m]")
         self.assertIn("--model 'sonnet[1m]'", line)
         self.assertNotIn("--model", launch_line(self.cfg, "claude", "alice", resume=A, name="x", cwd="/c"))
-        self.assertNotIn("--model", launch_line(self.cfg, "codex", "codex", resume=T, cwd="/c", model="sonnet"))
+        codex = launch_line(self.cfg, "codex", "codex", resume=T, cwd="/c", model="gpt-x")
+        self.assertNotIn("--model", codex)
+        self.assertIn(f"codex resume {T} -m gpt-x -C /c", codex)  # resume takes -m too
+        self.assertNotIn("-m", launch_line(self.cfg, "codex", "codex", resume=T, cwd="/c").split())
 
     def test_every_launch_of_a_row_uses_its_model(self):
         row = Row("x", "claude", "work", A, "/c", model="opus")
@@ -130,6 +133,17 @@ class CmdModelTest(RunBase):
     def rows(self):
         return {r.tmux: r for r in load_rows(self.cfg.registry_path)}
 
+    def test_codex_session_can_have_a_model(self):
+        self.assertEqual(cmd_model(self.cfg, self.msgs.append, "cx", "gpt-x"), 0)
+        self.assertEqual(self.rows()["cx"].model, "gpt-x")
+        self.msgs.clear()
+        cmd_model(self.cfg, self.msgs.append, "cx")
+        self.assertEqual(self.msgs, ["cx：gpt-x"])
+        self.assertEqual(cmd_model(self.cfg, self.msgs.append, "cx", clear=True), 0)
+        self.msgs.clear()
+        cmd_model(self.cfg, self.msgs.append, "cx")
+        self.assertIn("config.toml", self.msgs[0])
+
     def test_set_clear_and_list(self):
         self.assertEqual(cmd_model(self.cfg, self.msgs.append, "u", "  sonnet[1m] "), 0)
         self.assertEqual((self.rows()["u"].model, self.rows()["other"].model), ("sonnet[1m]", ""))
@@ -154,8 +168,6 @@ class CmdModelTest(RunBase):
     def test_refusals_change_nothing(self):
         self.assertEqual(cmd_model(self.cfg, self.msgs.append, "u", "a b"), 2)
         self.assertEqual(cmd_model(self.cfg, self.msgs.append, "nope", "sonnet"), 2)
-        self.assertEqual(cmd_model(self.cfg, self.msgs.append, "cx", "sonnet"), 2)
-        self.assertIn("只有 Claude session 能設模型", self.msgs[-1])
         self.assertEqual(cmd_model(self.cfg, self.msgs.append, None, "sonnet"), 2)
         self.assertEqual({r.model for r in self.rows().values()}, {""})
 
@@ -168,6 +180,7 @@ class CmdModelTest(RunBase):
 class NewTest(RunBase):
     def new(self, target="claude:work", **kw):
         r = self.runner()
+        r.on(["tmux", "-u", "capture-pane"], cp(out=""))  # Codex new looks at the pane while it waits
         rc = cmd_new(self.cfg, r, self.msgs.append, "new-x", target, str(self.cwd), sleep=lambda _: None, timeout=1,
                      uuid4=lambda: B, **kw)
         return r, rc
@@ -183,14 +196,24 @@ class NewTest(RunBase):
         self.assertNotIn("--model", self.keys_sent(r)[0][1])
         self.assertNotIn("model", {k for s in json.loads(self.cfg.registry_path.read_text())["sessions"] for k in s})
 
-    def test_bad_model_and_codex_start_nothing(self):
+    def test_codex_new_with_a_model_launches_with_dash_m(self):
+        r, rc = self.new(target="codex", model="gpt-x")
+        self.assertRegex(self.keys_sent(r)[0][1], r"codex -m gpt-x\b")
+        # not registered yet (Codex makes the conversation at its first prompt): the way to keep the model is said
+        self.assertTrue(any("sampan model new-x gpt-x" in m for m in self.msgs), self.msgs)
+
+    def test_codex_new_without_a_model_says_nothing_about_it(self):
+        _r, _rc = self.new(target="codex")
+        self.assertFalse(any("sampan model" in m for m in self.msgs))
+
+    def test_codex_new_without_a_model_is_unchanged(self):
+        r, _rc = self.new(target="codex")
+        self.assertNotIn(" -m ", self.keys_sent(r)[0][1])
+
+    def test_bad_model_starts_nothing(self):
         r, rc = self.new(model="a b")
         self.assertEqual(rc, 2)
         self.assertEqual((load_rows(self.cfg.registry_path), self.keys_sent(r)), ([], []))
-        r, rc = self.new(target="codex", model="sonnet")
-        self.assertEqual(rc, 2)
-        self.assertIn("只有 Claude session 能設模型", self.msgs[-1])
-        self.assertEqual(load_rows(self.cfg.registry_path), [])
 
     def test_dry_run_shows_the_model(self):
         r, rc = self.new(model="opus", dry_run=True)

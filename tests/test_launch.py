@@ -28,6 +28,9 @@ class LaunchTest(unittest.TestCase):
     def test_codex_argv_variants(self):
         self.assertEqual(codex_argv(), ["codex"])
         self.assertEqual(codex_argv(resume=A, extra=["--x"]), ["codex", "resume", A, "--x"])
+        self.assertEqual(codex_argv(model="m1"), ["codex", "-m", "m1"])
+        self.assertEqual(codex_argv(resume=A, extra=["-C", "/p"], model="m1"), ["codex", "resume", A, "-m", "m1", "-C", "/p"])
+        self.assertEqual(codex_argv(model=""), ["codex"])
 
     def test_resume_and_session_id_are_exclusive(self):
         with self.assertRaises(ValueError):

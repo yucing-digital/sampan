@@ -172,8 +172,8 @@ TOOLS = [
          "cwd": _str("工作目錄"),
          "message": _str("開場訊息"),
          "folder": _str("選填：放進哪個 sampan 資料夾（例如 客戶/甲），沒有就建立"),
-         "model": _str("選填：這個 Claude session 用的模型（--model 的值，例如 opus[1m]、sonnet）；記在登記表、之後每次啟動都帶，"
-                       "只影響這個 session，不改 profile 的設定；Codex 不適用；核准畫面看得到")},
+         "model": _str("選填：這個 session 用的模型（Claude 的 --model、Codex 的 -m，例如 opus[1m]、sonnet、gpt-6.3-astra）；記在登記表、之後每次啟動都帶，"
+                       "只影響這個 session，不改 profile 或 ~/.codex/config.toml；核准畫面看得到")},
          "required": ["summary", "name", "target", "cwd", "message"]}},
     {"name": "folder_move",
      "description": "把 session 搬進 sampan 畫面上的資料夾（沒有就建立；folder 給 \"/\" 是搬回最上層）。"

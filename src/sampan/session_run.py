@@ -304,7 +304,7 @@ def _cmd_new(cfg, run, out, name, target, cwd, *, dry_run=False, sleep=time.slee
              over_limit=False, ask_limit=None):
     """target: claude:<profile>, <profile> (taken as claude) or codex.
 
-    model: start the Claude with `--model <model>` and record it on the row (Claude only).
+    model: start the agent with `--model <model>` (Codex: `-m`) and record it on the row.
 
     wait=False: return as soon as the launch command is sent (the ui's n then goes straight into tmux and the user answers the startup menu there). A Claude row is
     registered before launching; Codex only has a conversation once the first prompt is sent, and sampan save registers it afterwards.
@@ -327,9 +327,6 @@ def _cmd_new(cfg, run, out, name, target, cwd, *, dry_run=False, sleep=time.slee
     agent, profile, cwd = checked
     if model is not None:
         model = model.strip()
-        if agent != "claude":
-            out("❌ 只有 Claude session 能設模型")
-            return 2
         if problem := model_problem(model):
             out(f"❌ {problem}")
             return 2
@@ -408,7 +405,8 @@ def _cmd_new(cfg, run, out, name, target, cwd, *, dry_run=False, sleep=time.slee
                 out(f"  已信任 {cwd}")
             return 0
         if agent == "codex" and la is not None and la.agent == "codex" and la.session_id:
-            row = Row(name, "codex", cfg.codex.profile, la.session_id, cwd, "active", now_iso(), tmux.server_id() or "", la.pid, ids.new_id())
+            row = Row(name, "codex", cfg.codex.profile, la.session_id, cwd, "active", now_iso(), tmux.server_id() or "", la.pid, ids.new_id(),
+                      model=model or "")
             if not _register(cfg, out, row):
                 return 2
             tmux.set_session_id(name, row.id)
@@ -429,12 +427,15 @@ def _cmd_new(cfg, run, out, name, target, cwd, *, dry_run=False, sleep=time.slee
             and codex_activity(screen or "") == "idle" else 0
         if idle_ticks >= 2:
             out(f"▶ {name}（codex）已就緒；送出第一個 prompt 後 sampan save 會登記這段對話")
+            _late_model_note(out, name, model)
             return 1
     if agent == "claude":
         out(f"⚠ {name} 已開啟並登記，但 {timeout} 秒內沒看到 session 檔（可能停在信任資料夾的提示，到視窗裡確認）")
     else:
         out(f"⚠ {name} 已開啟，但 {timeout} 秒內沒認出 Codex 的對話（可能停在信任資料夾等提示，或要送出第一個 prompt"
             f" 才會建立）；認出後 sampan save 會補登")
+    if agent == "codex":
+        _late_model_note(out, name, model)
     return 1
 
 
@@ -609,6 +610,12 @@ def alias_problem(alias):
 MODEL_MAX = 100
 
 
+def _late_model_note(out, name, model):
+    """Codex is registered by `sampan save` after its first prompt, which does not know the model it was started with."""
+    if model:
+        out(f"  這個 Codex 已用 -m {model} 啟動；登記後請跑 sampan model {name} {model}，之後接回、restart 才會帶同一個模型")
+
+
 def model_problem(model):
     """Why a model string cannot be used, or None. Only what is clearly a typo is refused (empty, a space or any
     control character, too long, a leading dash that Claude would take for another option); whether Claude knows the
@@ -625,7 +632,7 @@ def model_problem(model):
 
 
 def cmd_model(cfg, out, name=None, model=None, *, clear=False):
-    """Set (or with clear, remove) the model a Claude session is started with. Touches neither tmux nor the running
+    """Set (or with clear, remove) the model a Claude or Codex session is started with. Touches neither tmux nor the running
     agent: it applies at the next launch (`sampan restart`, restore, switch, move). Without a model, list: one row, or
     every row that has one."""
     if model is None and not clear:  # read only
@@ -637,7 +644,7 @@ def cmd_model(cfg, out, name=None, model=None, *, clear=False):
             if row is None:
                 out(f"❌ 登記表沒有 {name}")
                 return 2
-            out(f"{name}：{row.model or '（沒設，用 profile 的預設）'}" if row.agent == "claude" else f"{name}：Codex 沒有模型設定")
+            out(f"{name}：{row.model or ('（沒設，用 profile 的預設）' if row.agent == 'claude' else '（沒設，用 ~/.codex/config.toml 的預設）')}")
             return 0
         shown = [r for r in rows if r.model]
         for r in shown:
@@ -663,13 +670,10 @@ def cmd_model(cfg, out, name=None, model=None, *, clear=False):
         if row is None:
             out(f"❌ 登記表沒有 {name}")
             return 2
-        if row.agent != "claude":
-            out(f"❌ {name} 是 {row.agent}，只有 Claude session 能設模型")
-            return 2
         row.model = model
         write_rows(cfg.registry_path, rows, now_iso(), cfg.history_dir, machine=registry_machine(cfg))
     if clear:
-        out(f"✔ {name} 的模型清掉了；下次啟動（sampan restart {name}、接回、換 profile）起用 profile 的預設")
+        out(f"✔ {name} 的模型清掉了；下次啟動（sampan restart {name}、接回、換 profile）起用預設（Claude：profile 的設定；Codex：~/.codex/config.toml）")
     else:
         out(f"✔ {name} 的模型設成 {model}；正在跑的不變，下次啟動（sampan restart {name}、接回、換 profile）套用（只影響這個 session，不改 profile 的設定）")
     return 0
