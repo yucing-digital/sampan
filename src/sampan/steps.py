@@ -21,8 +21,8 @@ RC_ACTIVE = "/remote-control is active"
 RC_DISCONNECTED = "Remote Control disconnected."
 RC_DISCONNECT = "Disconnect this session"
 # the menu's footer: "Enter to select · Esc to continue" (Claude Code 2.1.311), "↑/↓ to navigate · Enter to select ·
-# Esc to close" (2.1.330); the title line and the options are what make the screen the menu, the footer only anchors it
-RC_MENU_FOOT_RE = re.compile(r"Enter to select\b.*\bEsc to \w")
+# Esc to close" (2.1.330), the same in lower case (2.1.352); the title line and the options are what make the screen the menu, the footer only anchors it
+RC_MENU_FOOT_RE = re.compile(r"Enter to select\b.*\bEsc to \w", re.IGNORECASE)
 RC_TITLE = "Remote Control"
 RC_COMMAND = "/remote-control"
 RC_WAIT = 20  # seconds for the bridge to come up (at boot, and after reconnecting)

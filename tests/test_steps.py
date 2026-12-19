@@ -34,6 +34,7 @@ MENU_CONTINUE = fx("menu_cursor_continue")
 MENU_QR = fx("menu_cursor_qr")
 MENU_DISCONNECT = fx("menu_cursor_disconnect")
 MENU330_CONTINUE = fx("menu_v330_cursor_continue")  # Claude Code 2.1.330: footer "↑/↓ to navigate · … · Esc to close"
+MENU352_CONTINUE = fx("menu_v352_cursor_continue")  # Claude Code 2.1.352: footer in lower case "enter to select · esc to close"
 MENU330_QR = fx("menu_v330_cursor_qr")
 MENU330_DISCONNECT = fx("menu_v330_cursor_disconnect")
 MENU330_FIRST = fx("menu_v330_first_frame")
@@ -124,6 +125,10 @@ class RcMenuTest(unittest.TestCase):
         self.assertEqual(rc_menu(MENU330_QR), RcMenu(opts, 1))
         self.assertEqual(rc_menu(MENU330_DISCONNECT), RcMenu(opts, 0))
         self.assertEqual(rc_menu(MENU330_FIRST), RcMenu(opts, 2))  # the first frame: a one-line description, no URL
+
+    def test_rc_menu_parses_the_2_1_352_menu_with_its_lower_case_footer(self):
+        self.assertEqual(rc_menu(MENU352_CONTINUE),
+                         RcMenu(["Disconnect this session", "Show QR code", "Continue"], 2))
 
     def test_rc_menu_no_cursor_is_minus_one(self):
         self.assertEqual(rc_menu(MENU_CONTINUE.replace("❯ Continue", "  Continue")).cursor, -1)

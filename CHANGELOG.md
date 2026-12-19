@@ -5,8 +5,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.39.1] - 2026-12-20
+
 ### Added
 - **A model per Codex session**: `sampan new … codex --model X`, the MCP `new_session` `model` and `sampan model <codex session> X` are no longer refused. The launch line gets `-m X` (a reattach is `codex resume <id> -m X`); with no model set the line is exactly as before and `~/.codex/config.toml` decides. Restart, restore and move (not `switch`, which skips Codex) carry the row's model as they do for Claude. A new Codex session is registered only after its first prompt, so sampan tells you to run `sampan model <name> X` once it is.
+
+### Fixed
+- Claude Code 2.1.352 draws the footers of the trust menu ("enter to confirm") and of the Remote Control menu ("enter to select · esc to close") in lower case, which sampan read as "no menu": the trust menu was not shown to `on_prompt` or answered for `new_session`, and a Remote Control correction stopped at "no menu". Both footers are now matched without regard to case (found in a live run in a private tmux).
+- **Not in 0.39.1**: Claude Code 2.1.352 is **not** added to the checked versions (`verified.py` stays at 2.1.332, so `sampan doctor` still shows ⚠️ for 2.1.352). In a live run the Remote Control correction took effect (the phone showed the new name) but sampan did not confirm it, because 2.1.352 echoes the reconnect as `❯ <name>` instead of `❯ /remote-control <name>`; the fix (confirming from the session file) comes in 0.39.2. The input box, the trust menu and the Remote Control menu are read correctly on 2.1.352.
 
 ## [0.39.0] - 2026-12-19
 

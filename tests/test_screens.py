@@ -10,6 +10,7 @@ from sampan.screens import (
     claude_prompt_box_text,
     claude_prompt_text,
     codex_activity,
+    parse_prompt,
     trust_path,
 )
 
@@ -93,9 +94,23 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class ClaudeTrust2_1_352Test(unittest.TestCase):
+    """Claude Code 2.1.352 draws the trust menu's footer as "enter to confirm" (lower case); the menu must still be read."""
+
+    def test_menu_is_read_with_the_lower_case_footer(self):
+        screen = fixture("claude_trust_v2_1_352.txt")
+        p = parse_prompt(screen, "claude")
+        self.assertIsNotNone(p)
+        self.assertEqual((p.options, p.current, p.trust_path), (("No, exit", "Yes, I trust this folder"), 0, "/tmp/proj"))
+        self.assertEqual(bottom_trust_path(screen), "/tmp/proj")
+        self.assertTrue(at_trust_prompt(screen, "claude"))
+        self.assertEqual(claude_input_state(screen), "blocked")
+
+
 class ClaudeInputStateTest(unittest.TestCase):
     def test_real_screens(self):
         for name, want in (("claude_empty_placeholder.ansi", "empty"), ("claude_empty_after_reply.ansi", "empty"),
+                           ("claude_busy_empty_v2_1_352.ansi", "empty"),  # Claude Code 2.1.352, working, empty box
                            ("claude_draft.ansi", "draft"), ("claude_pasted.ansi", "draft"),
                            ("claude_slash_menu.ansi", "blocked"), ("claude_trust.ansi", "blocked")):
             with self.subTest(name):

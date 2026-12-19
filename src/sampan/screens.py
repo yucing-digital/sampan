@@ -79,7 +79,7 @@ def trust_path(screen, agent):
 
 # Startup menus (Codex update/trust/hooks review, Claude trust)
 CODEX_END = ("Press enter to",)
-CLAUDE_END = ("Enter to confirm",)
+CLAUDE_END = ("Enter to confirm", "enter to confirm")  # 2.1.352 draws the footer in lower case
 CODEX_OPT = re.compile(r"^[›> ]\s*(\d+)\.\s+(.+)$")
 CLAUDE_CUR = "❯"
 NUMBERED = re.compile(r"^\d+\.\s+")
