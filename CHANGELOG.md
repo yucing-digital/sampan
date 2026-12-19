@@ -3,6 +3,11 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- Claude Code 2.1.352 draws the footers of the trust menu ("enter to confirm") and of the Remote Control menu ("enter to select · esc to close") in lower case, which sampan read as "no menu": the trust menu was not shown to `on_prompt` or answered for `new_session`, and a Remote Control correction stopped at "no menu". Both footers are now matched without regard to case (found in a live run in a private tmux).
+
 ## [0.39.0] - 2026-12-19
 
 ### Changed
