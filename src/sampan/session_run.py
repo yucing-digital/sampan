@@ -421,6 +421,8 @@ def _cmd_new(cfg, run, out, name, target, cwd, *, dry_run=False, sleep=time.slee
             relay.skipped.clear()  # our keys are sent and the screen has not caught up: keep watching
             continue
         if _relay_stop(out, name, res):
+            if agent == "codex":
+                _late_model_note(out, name, model)
             return 1
         # Codex only creates the conversation once the first prompt is sent: if it is already at the input box, stop waiting; sampan save registers it later
         idle_ticks = idle_ticks + 1 if agent == "codex" and la is not None and la.agent == "codex" \
@@ -618,8 +620,8 @@ def _late_model_note(out, name, model):
 
 def model_problem(model):
     """Why a model string cannot be used, or None. Only what is clearly a typo is refused (empty, a space or any
-    control character, too long, a leading dash that Claude would take for another option); whether Claude knows the
-    model is Claude's business, it is passed on as given."""
+    control character, too long, a leading dash that Claude or Codex would take for another option); whether the agent
+    knows the model is the agent's business, it is passed on as given."""
     if not model:
         return "模型不能是空的"
     if model.startswith("-"):
@@ -675,7 +677,8 @@ def cmd_model(cfg, out, name=None, model=None, *, clear=False):
     if clear:
         out(f"✔ {name} 的模型清掉了；下次啟動（sampan restart {name}、接回、換 profile）起用預設（Claude：profile 的設定；Codex：~/.codex/config.toml）")
     else:
-        out(f"✔ {name} 的模型設成 {model}；正在跑的不變，下次啟動（sampan restart {name}、接回、換 profile）套用（只影響這個 session，不改 profile 的設定）")
+        own = "~/.codex/config.toml" if row.agent == "codex" else "profile 的設定"
+        out(f"✔ {name} 的模型設成 {model}；正在跑的不變，下次啟動（sampan restart {name}、接回、換 profile）套用（只影響這個 session，不改 {own}）")
     return 0
 
 

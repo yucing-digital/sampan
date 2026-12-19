@@ -283,6 +283,23 @@ class NewAndStateTest(Base):
                           for x in load_rows(self.cfg.registry_path)],
                          [("cx", "codex", self.cfg.codex.profile, TID, str(self.cwd.resolve()), 200)])
 
+    def test_new_codex_registered_while_waiting_keeps_its_model(self):
+        r = self.codex_runner(thread_after=3)
+        r.on(["tmux", "-u", "capture-pane"], cp(out=""))
+        rc = cmd_new(self.cfg, r, self.msgs.append, "cx", "codex", str(self.cwd), sleep=lambda _s: None, timeout=5,
+                     model="gpt-x")
+        self.assertEqual(rc, 0)
+        self.assertEqual([x.model for x in load_rows(self.cfg.registry_path)], ["gpt-x"])
+        self.assertFalse(any("sampan model" in m for m in self.msgs))  # nothing to remind about: it is recorded
+
+    def test_new_codex_stopped_at_a_menu_says_how_to_keep_the_model(self):
+        from tests.test_prompts import CODEX_TRUST
+        r = self.prompt_runner(CODEX_TRUST, IDLE, thread_after=99)
+        rc = cmd_new(self.cfg, r, self.msgs.append, "cx", "codex", str(self.cwd), sleep=lambda _s: None, timeout=4,
+                     on_prompt=lambda *_a: SKIP, model="gpt-x")
+        self.assertEqual(rc, 1)
+        self.assertTrue(any("sampan model cx gpt-x" in m for m in self.msgs), self.msgs)
+
     def test_new_without_wait_returns_right_after_launch(self):
         r = self.codex_runner(thread_after=99)
         slept = []

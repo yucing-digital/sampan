@@ -329,7 +329,8 @@ def _resume_line(cfg, p, row):
         return f"  對話 id {row.session_id}"
     if p.agent == "codex":
         env = {} if p.config_dir == cfg.home / ".codex" else {"CODEX_HOME": str(p.config_dir)}
-        line = shell_command(codex_argv(resume=row.session_id, extra=("-C", row.cwd) if row.cwd else ()),
+        line = shell_command(codex_argv(resume=row.session_id, extra=("-C", row.cwd) if row.cwd else (),
+                                       model=row.model or None),
                              env_set=env, cwd=row.cwd or None)
     else:
         line = shell_command(claude_argv(p, resume=row.session_id, name=row.tmux,

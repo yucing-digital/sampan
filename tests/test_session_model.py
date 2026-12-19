@@ -114,6 +114,17 @@ class LaunchTest(unittest.TestCase):
         self.assertIn("--model opus", launch_cmd(self.cfg, row, profile="alice", cwd="/c"))  # a switch keeps it
         self.assertNotIn("--model", launch_cmd(self.cfg, Row("x", "claude", "work", A, "/c"), cwd="/c"))
 
+    def test_every_launch_of_a_codex_row_uses_its_model(self):
+        # restart, restore and move all build the line through launch_cmd
+        row = Row("x", "codex", "codex", T, "/c", model="gpt-x")
+        self.assertIn(f"codex resume {T} -m gpt-x", launch_cmd(self.cfg, row, cwd="/c"))
+        self.assertNotIn(" -m ", launch_cmd(self.cfg, Row("x", "codex", "codex", T, "/c"), cwd="/c"))
+
+    def test_forget_resume_line_of_a_codex_row_keeps_the_model(self):
+        from sampan.profile_ops import _resume_line
+        row = Row("x", "codex", "codex", T, "/c", model="gpt-x")
+        self.assertIn("-m gpt-x", _resume_line(self.cfg, next(q for q in self.cfg.all_profiles.values() if q.agent == "codex"), row))
+
 
 class ModelProblemTest(unittest.TestCase):
     def test_only_clear_typos_are_refused(self):
@@ -202,13 +213,10 @@ class NewTest(RunBase):
         # not registered yet (Codex makes the conversation at its first prompt): the way to keep the model is said
         self.assertTrue(any("sampan model new-x gpt-x" in m for m in self.msgs), self.msgs)
 
-    def test_codex_new_without_a_model_says_nothing_about_it(self):
-        _r, _rc = self.new(target="codex")
-        self.assertFalse(any("sampan model" in m for m in self.msgs))
-
     def test_codex_new_without_a_model_is_unchanged(self):
         r, _rc = self.new(target="codex")
-        self.assertNotIn(" -m ", self.keys_sent(r)[0][1])
+        self.assertFalse(any("sampan model" in m for m in self.msgs))  # nothing said about a model
+        self.assertEqual(self.keys_sent(r)[0], ["%50", "codex"])  # the whole line, as before
 
     def test_bad_model_starts_nothing(self):
         r, rc = self.new(model="a b")

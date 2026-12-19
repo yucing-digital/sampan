@@ -34,7 +34,7 @@ class Row:
     pid: int | None = None  # agent process last seen
     id: str = ""  # stable sampan id (uuid4), kept across saves and renames; "" until write_rows fills it
     alias: str = ""  # free-form name people recognise; "" = unset (the session name stands in)
-    model: str = ""  # Claude model this session is started with (`--model`); "" = unset: the profile's own default. Not written to the file when empty
+    model: str = ""  # model this session is started with (Claude `--model`, Codex `-m`); "" = unset: the profile's (or ~/.codex/config.toml's) own default. Not written to the file when empty
 
 
 @dataclass(frozen=True)

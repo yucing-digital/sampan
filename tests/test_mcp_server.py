@@ -1109,6 +1109,22 @@ class NewSessionTrustTest(Base):
             c = self.serve(Client([init(1), call(2, "new_session", self.args)], last_id=2), run=new_runner())
         self.assertIn("截斷", tool_text(c.response(2)))
 
+    def test_stuck_codex_new_with_a_model_keeps_the_sampan_model_hint(self):
+        from sampan.prompts import SKIP
+        from sampan.screens import Prompt
+        p = Prompt("codex", "trust?", ("Yes", "No"), 0, (), ("1", "2"), trust_path="/elsewhere")
+
+        def fake(cfg, run, out, name, target, cwd, *, message=None, caller=None, on_prompt=None, **kw):
+            send.submit_new(cfg, caller, name, "claude", "work", message, notify=True, now=NOW)
+            self.assertEqual(on_prompt(name, "codex", p), SKIP)
+            out(f"⚠ {name} 停在提示，進去處理")
+            out(f"  這個 Codex 已用 -m gpt-x 啟動；登記後請跑 sampan model {name} gpt-x，之後接回、restart 才會帶同一個模型")
+            return 1
+        with mock.patch.object(mcp_server.session_run, "cmd_new", fake):
+            c = self.serve(Client([init(1), call(2, "new_session", self.args)], last_id=2), run=new_runner(), confirm=False)
+        self.assertTrue(c.response(2)["result"]["isError"])
+        self.assertIn("sampan model n1 gpt-x", tool_text(c.response(2)))
+
     def test_stuck_at_a_prompt_is_an_error_that_says_where(self):
         from sampan.screens import Prompt
         p = Prompt("claude", "Quick safety check", ("Yes, I trust this folder", "No, exit"), 0, (),

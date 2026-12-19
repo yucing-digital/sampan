@@ -1059,7 +1059,9 @@ class Server:
                 what = f"信任資料夾的提示，路徑被畫面寬度截斷（{p.trust_path}），無法確認是 {cwd}"
             else:
                 what = f"信任 {p.trust_path} 的提示" if p.trust_path else (p.question or "認不出的選單")
-            raise _with_tree(ToolError(f"{name} 已開啟{done}，但停在 {agent} 的提示（{what}），這個提示 sampan 不替使用者回答。{later}"), unrecorded)
+            note = next((x.strip() for x in said.splitlines() if "sampan model " in x), "")  # Codex: the model is not registered yet
+            raise _with_tree(ToolError(f"{name} 已開啟{done}，但停在 {agent} 的提示（{what}），這個提示 sampan 不替使用者回答。{later}"
+                                       + (f"\n{note}" if note else "")), unrecorded)
         if rc == 1 and agent == "claude":  # no session file in time and no prompt sampan recognises: not a success
             raise _with_tree(ToolError(f"{name} 已開啟{done}，但 Claude 沒有啟動完成（可能停在登入、主題或其他 sampan 認不出的畫面）。{later}"), unrecorded)
         out = {"dispatch": d.id}
