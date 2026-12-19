@@ -59,7 +59,7 @@ class Base(unittest.TestCase):
     def world(self, *, st=None, items=(), attach=None, rt=None, seen=None, now=NOW, lead_state=State.RUNNING, rows_=None, **over):
         """Defaults: lead and its children w1 (S2) and w2 (S3) running and idle since long ago, nobody attached."""
         def mk(name, id_, **kw):
-            args = dict(agent_status="idle", last=LONG_AGO, id=id_, sid="x", pane="%1")
+            args = dict(agent_status="idle", last=LONG_AGO, id=id_, sid="x", pane="%1", tokens=100_000)
             args.update(kw)
             return status_row(name, State.RUNNING, **args)
         status = {S1: mk("lead", S1), S2: mk("w1", S2), S3: mk("w2", S3, profile="work"), S4: mk("keep", S4)}
@@ -76,6 +76,21 @@ class Base(unittest.TestCase):
         w = w or self.world(**kw)
         return treegate.gate_common(w, caller, target) if not treegate.gate_common(w, caller, target).ok \
             else treegate.gate_stop(w, caller, target)
+
+
+class StopContextTest(Base):
+    def test_a_big_conversation_is_not_stopped_because_only_a_person_could_bring_it_back(self):
+        # restore_child refuses over soft_ctx (250000); stopping one anyway stranded sampan-pm at 269k on 12/19
+        big = self.stop(st={S2: dict(tokens=250_001)})
+        self.assertFalse(big.ok)
+        self.assertIn("接不回", big.reason)
+        self.assertIn("251k", big.reason)
+        self.assertTrue(self.stop(st={S2: dict(tokens=250_000)}).ok)
+
+    def test_an_unreadable_context_is_not_stopped_either(self):
+        v = self.stop(st={S2: dict(tokens=None)})
+        self.assertFalse(v.ok)
+        self.assertIn("讀不到", v.reason)
 
 
 class CommonTest(Base):
@@ -208,6 +223,8 @@ class StopTest(Base):
         recent = NOW - timedelta(hours=1)
         unseen = dict(st={S2: {"last": recent}}, attach={"w1": (0, LONG_AGO)}, seen={"w1": LONG_AGO})
         self.assertIn("待看", self.stop(**unseen).reason)
+        self.assertIn("按 c", self.stop(**unseen).reason)  # how to clear it
+        self.assertIn("tmux attach -t w1", self.stop(**unseen).reason)
         reported = dsp("eeee", S2, S1, "done")
         reported.done_at = (NOW - timedelta(minutes=50)).isoformat()
         self.assertTrue(self.stop(items=[reported], **unseen).ok)

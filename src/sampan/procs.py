@@ -45,15 +45,26 @@ def list_procs(run):
     return procs
 
 
+def start_state(pid, run=runner.run):
+    """(kind, start): ("ok", ISO start) for a live process, ("gone", None) when ps answers that there is no such pid (exit
+    status 1, nothing printed), ("unknown", None) when ps itself failed or printed something unreadable (a timeout, a
+    busy machine): that says nothing about the process."""
+    r = run(["ps", "-o", "lstart=", "-p", str(pid)], env={**os.environ, "LC_ALL": "C"})
+    text = (r.stdout or "").strip()
+    if r.returncode == 1 and not text:
+        return "gone", None
+    if r.returncode != 0:
+        return "unknown", None
+    try:
+        return "ok", datetime.strptime(" ".join(text.split()), "%a %b %d %H:%M:%S %Y").isoformat(timespec="seconds")
+    except ValueError:
+        return "unknown", None
+
+
 def start_time(pid, run=runner.run):
     """When pid started, as a local ISO-8601 string (second resolution; same for a given live process on every call,
     so it tells a pid reused by another process apart). None when the process is gone or ps cannot say."""
-    r = run(["ps", "-o", "lstart=", "-p", str(pid)], env={**os.environ, "LC_ALL": "C"})
-    text = r.stdout.strip() if r.returncode == 0 else ""
-    try:
-        return datetime.strptime(" ".join(text.split()), "%a %b %d %H:%M:%S %Y").isoformat(timespec="seconds")
-    except ValueError:
-        return None
+    return start_state(pid, run)[1]
 
 
 def elapsed_s(pid, run=runner.run):

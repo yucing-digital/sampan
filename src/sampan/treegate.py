@@ -337,6 +337,12 @@ def gate_stop(w, caller_id, target_id, ignore=()):
         return deny(f"{target.tmux} 忙碌中（{st.agent_status}），不停", TRANSIENT)
     if st.agent_status != "idle":
         return deny(f"{target.tmux} 的狀態不是閒置（{st.agent_status}，可能在等權限或信任提示），不停")
+    # restore_child refuses a conversation over soft_ctx, so stopping one would leave a session only a person can bring back
+    if st.tokens is None:
+        return deny(f"讀不到 {target.tmux} 的 context 大小，不停（停了 agent 不知道接不接得回，請人處理）")
+    if st.tokens > cfg.tree.soft_ctx:
+        return deny(f"{target.tmux} 的 context 約 {ctxcheck.need_k(st.tokens)}k，超過 {ctxcheck._k(cfg.tree.soft_ctx)}k："
+                    f"context 太大，停了 agent 接不回，請人處理")
     from .session_run import in_worktree
     if in_worktree(target.agent, target.cwd):
         return deny(f"{target.tmux} 是 worktree session，停的時候會問要不要刪 worktree，不由 agent 停")
@@ -359,7 +365,8 @@ def gate_stop(w, caller_id, target_id, ignore=()):
                 if d.state == "done" and d.from_id == target_id and d.to_id == caller_id and not is_op(d)]
     replied = max([t for t in answered + [w.replied.get(st.name)] if t is not None], default=None)
     if lights.light(st, attached=attached, last_attached=last, seen=w.seen.get(st.name), replied=replied) == lights.UNSEEN:
-        return deny(f"{target.tmux} 剛做完一件事，還沒有人看過（待看），不停")
+        return deny(f"{target.tmux} 剛做完一件事，還沒有人看過（待看），不停；在 sampan 畫面該列按 c 標成看過，"
+                    f"或用 tmux attach -t {target.tmux} 進去看一下，之後再停")
     if cfg.tree.idle_min > 0:
         if st.last is None:
             return deny(f"讀不到 {target.tmux} 最後一次活動的時間，不停")

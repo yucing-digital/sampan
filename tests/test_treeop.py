@@ -48,7 +48,7 @@ class RecordTest(GateBase):
         self.assertIn("不能取消", send.cancel_refusal(d))
 
     def advance(self, did, now, helper_alive=True):
-        with mock.patch.object(treeop, "helper_alive", lambda run, h: helper_alive):
+        with mock.patch.object(treeop, "helper_alive", lambda run, h: helper_alive), mock.patch.object(treeop, "RECHECK_S", 0):
             return send.advance(self.cfg, FakeRunner(strict=True), did, sleep=lambda s: None, status_fn=lambda c, r, snapshot_fn=None: [],
                                 now=now)
 
@@ -73,6 +73,43 @@ class RecordTest(GateBase):
         self.assertFalse(treeop.helper_alive(run, {"pid": 5, "start": "2026-12-13T11:00:00"}))  # a reused pid
         self.assertFalse(treeop.helper_alive(run, None))
         self.assertFalse(treeop.helper_alive(FakeRunner().on(["ps", "-o", "lstart="], cp(rc=1)), {"pid": 5, "start": "x"}))
+
+    def test_a_ps_that_fails_is_not_a_dead_helper(self):
+        # 12/19: a stop was failed "helper ended" one second in, while its helper was working
+        h = {"pid": 5, "start": "2026-12-13T12:00:00"}
+        for bad in (cp(rc=2, err="ps: boom"), cp(rc=124, err="timeout"), cp(out="nonsense\n")):
+            self.assertTrue(treeop.helper_alive(FakeRunner().on(["ps", "-o", "lstart="], bad), h))
+        self.assertFalse(treeop.helper_alive(FakeRunner().on(["ps", "-o", "lstart="], cp(rc=1)), h))  # "no such pid"
+
+    def test_a_helper_that_looks_gone_once_is_looked_at_again_before_the_record_fails(self):
+        d = self.make_op()
+        treeop._set_helper(self.cfg, d.id, 4242, "start")
+        looks = iter([False, True])
+        with mock.patch.object(treeop, "helper_alive", lambda run, h: next(looks)), mock.patch.object(treeop, "RECHECK_S", 0):
+            kept = send.advance(self.cfg, FakeRunner(strict=True), d.id, sleep=lambda s: None,
+                                status_fn=lambda c, r, snapshot_fn=None: [], now=NOW + timedelta(minutes=5))
+        self.assertEqual(kept.state, "sent")
+
+    def test_the_helper_s_own_success_replaces_a_wrongly_failed_record(self):
+        import os
+        d = self.make_op()
+        treeop._set_helper(self.cfg, d.id, os.getpid(), "start")
+        self.assertEqual(self.advance(d.id, NOW + timedelta(minutes=5), helper_alive=False).state, "failed")
+        treeop._done(self.cfg, d.id, NOW + timedelta(minutes=6), "已停止 w1")
+        again = dispatch.load(self.cfg.state_dir)
+        got = next(x for x in again if x.id == d.id)
+        self.assertEqual((got.state, got.reply), ("done", "已停止 w1"))
+
+    def test_a_success_from_someone_else_or_over_another_failure_changes_nothing(self):
+        d = self.make_op()
+        treeop._set_helper(self.cfg, d.id, 4242, "start")  # not this process
+        self.advance(d.id, NOW + timedelta(minutes=5), helper_alive=False)
+        treeop._done(self.cfg, d.id, NOW + timedelta(minutes=6), "x")
+        self.assertEqual(next(x for x in dispatch.load(self.cfg.state_dir) if x.id == d.id).state, "failed")
+        e = treeop.create(self.cfg, self.lead, rows()[2], "stop", NOW)
+        treeop._fail(self.cfg, e.id, NOW, "不是 helper 弄丟的原因")
+        treeop._done(self.cfg, e.id, NOW, "x")
+        self.assertEqual(next(x for x in dispatch.load(self.cfg.state_dir) if x.id == e.id).state, "failed")
 
     def test_spawn_records_the_pid_at_once_and_a_failed_start_says_so(self):
         d = self.make_op()
@@ -275,7 +312,7 @@ class ToolTest(mcp.Base, GateBase):
         self.addCleanup(p.stop)
 
     def status_fn(self, cfg, run, snapshot_fn=None):
-        mk = lambda n, i, **kw: status_row(n, State.RUNNING, id=i, agent_status="idle", last=mcp.NOW - timedelta(hours=3), sid="x", pane="%1", **kw)  # noqa: E731
+        mk = lambda n, i, **kw: status_row(n, State.RUNNING, id=i, agent_status="idle", last=mcp.NOW - timedelta(hours=3), sid="x", pane="%1", tokens=100_000, **kw)  # noqa: E731
         return [mk("lead", S1), mk("w1", S2), mk("w2", S3), mk("keep", S4)]
 
     def call(self, session="w1", caller=None, seen=True, **kw):
@@ -396,7 +433,7 @@ class RestoreRecordTest(GateBase):
         self.assertEqual(send._next_group(items, items[0], replace(self.w1_row(), agent="claude")), [])
 
     def w1_row(self):
-        return status_row("w1", State.RUNNING, id=S2, agent_status="idle", sid="x", pane="%2")
+        return status_row("w1", State.RUNNING, id=S2, agent_status="idle", sid="x", pane="%2", tokens=100_000)
 
     def test_a_running_target_finishes_the_wake_without_pasting(self):
         d = treeop.create_restore(self.cfg, self.lead, self.w1, NOW)

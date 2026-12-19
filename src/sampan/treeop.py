@@ -98,18 +98,31 @@ def helper_alive(run, helper):
     """Whether the process the record names is still that process (a reused pid has another start time)."""
     if not isinstance(helper, dict) or not isinstance(helper.get("pid"), int):
         return False
-    start = procs.start_time(helper["pid"], run)
-    return start is not None and (helper.get("start") is None or start == helper.get("start"))
+    kind, start = procs.start_state(helper["pid"], run)
+    if kind == "unknown":
+        return True  # ps failed this once: that is not evidence the helper ended (a stop was failed 1 s in, 12/19)
+    return kind == "ok" and (helper.get("start") is None or start == helper.get("start"))
 
 
-def advance_op(cfg, run, d, now, finish):
+LOST = "helper 已結束，結果不明"
+RECHECKS = 2  # a helper that looks gone is looked at this many more times before the record fails
+RECHECK_S = 0.3
+
+
+def advance_op(cfg, run, d, now, finish, *, sleep=time.sleep):
     """send.advance for a tree op: only ask whether the helper is alive. Never judges a reply."""
     if d.state != "sent" or not is_tree_op(d):
         return
     helper = d.extra.get(HELPER)
     if helper:
-        if not helper_alive(run, helper):
-            finish(d, "failed", now, "helper 已結束，結果不明（sampan status 看那個 session 現在的狀態）")
+        gone = not helper_alive(run, helper)
+        for _ in range(RECHECKS if gone else 0):
+            sleep(RECHECK_S)  # one look is not enough to fail a stop that may be running
+            gone = not helper_alive(run, helper)
+            if not gone:
+                break
+        if gone:
+            finish(d, "failed", now, f"{LOST}（sampan status 看那個 session 現在的狀態）")
         return
     made = clock.parse_iso(d.created)
     if made is not None and (now - made).total_seconds() > GRACE_S:
@@ -165,7 +178,13 @@ def _done(cfg, did, now, reply):
     from . import send
     with dispatch.transaction(cfg.state_dir, keep_days=cfg.keep_days, ids=[did]) as items:
         d = next((x for x in items if x.id == did), None)
-        if d is not None and d.state == "sent":
+        if d is None:
+            return
+        # a watcher may have failed the record as "helper ended" while this very helper was still working: what the helper
+        # saw is the truth, so its own success replaces that (only that reason, and only for the helper named on the record)
+        wrongly_lost = (d.state == "failed" and (d.reason or "").startswith(LOST)
+                        and (d.extra.get(HELPER) or {}).get("pid") == os.getpid())
+        if d.state == "sent" or wrongly_lost:
             send._finish(d, "done", now, "", reply)
             d.status = "replied"
 

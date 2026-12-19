@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **`stop_child` no longer fails a stop that is still running**: a watcher failed record 532b as "helper 已結束，結果不明" one second after the stop began (12/19), and the helper's own success was then dropped. `helper_alive` now takes a `ps` that fails or times out as "cannot tell", not "gone"; a helper that looks gone is looked at twice more (0.3 s apart) before the record fails; and the helper's success replaces a record that was failed with exactly that reason while it was working (only when the record names this helper).
+
+### Changed
+- **`stop_child` refuses a conversation `restore_child` could not bring back**: over `[tree] soft_ctx` (250000), or a context size that cannot be read, is refused with 「context 太大，停了 agent 接不回，請人處理」, so an agent can no longer strand a session only a person can restore.
+- The 待看 refusal now says how to clear it (`c` on the row in the sampan screen, or `tmux attach`), and `docs/tree.md`, `docs/en/tree.md` say what 待看 is.
+
 ## [0.39.1] - 2026-12-20
 
 ### Added
