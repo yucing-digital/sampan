@@ -1,0 +1,65 @@
+# `sampan web`：本機網頁介面（0.40，唯讀）
+
+`sampan web` 在這台機器上開一個網頁，顯示 sampan 畫面看得到的東西：session 清單（燈號、context）、單一 session 的詳情、
+派工、設定與診斷結果。**它不改任何東西**：沒有送訊息、停止、重開、取消的按鈕；除了 `GET`，所有請求一律回 405
+（唯一的 `POST` 只是把權杖換成密鑰）。
+
+## 啟動
+
+```
+sampan web [--port N] [--as OWNER] [--copy]
+```
+
+- 這是人的指令：stdin、stdout 都要是終端機；agent 的 shell 呼叫會被拒絕（`person.PERSON`）。
+- 只聽 `127.0.0.1`，位址不能改。埠預設由系統挑一個沒人用的，`--port` 可指定。
+- 印出一個網址 `http://127.0.0.1:<埠>/#t=<權杖>`。**這個網址只能用一次。** 第一次開啟時，網頁把權杖換成密鑰，放在瀏覽器分頁
+  （`sessionStorage`），之後用標頭送出。第二次有人兌換（權杖對不對都算）整個服務就失效：所有密鑰作廢，終端機會說，要重新執行
+  `sampan web`。
+- `--as OWNER`：你是誰；只有這個 owner 的 session 會給畫面快照。預設是 `[tree] owner`。
+- `--copy`：用 `pbcopy`（stdin）複製網址。`sampan web` 不會幫你開瀏覽器，所以權杖不會出現在行程參數裡。
+- 密鑰閒置 30 分鐘失效，重新執行即可；「登出」會忘掉這個分頁的密鑰。
+- 它不跑 `migrate`、也不移除升版通知（兩者都會寫檔）。資料還沒升級時，網頁會警告：先跑任何其他 sampan 指令。
+
+## 有哪些頁
+
+| 頁 | 內容 |
+|---|---|
+| 總覽 | 所有 session：燈號、狀態、context 與上限（和上限的來源）、owner、wake、sampan 行程是不是比安裝的舊 |
+| session 詳情 | 同上，加上下級關係、未取走的派工、最近的派工、最後畫面 |
+| 派工 | 全部派工（清單裡內容截到 200 字，單筆給全文） |
+| 設定與診斷 | 版本（已安裝、快取裡的最新版、這個網頁啟動時的版本）、profile、舊的 sampan 行程、doctor 的檢查（不連網） |
+
+網頁每 4 秒輪詢；伺服器 3 秒內所有分頁共用一次讀取。
+
+### 最後畫面
+
+畫面可能有機密：**預設遮住，按了才載入**；**別人的 session 一律不給**（伺服器端就拒絕，不只是網頁藏起來）。「別人」是看
+session 的 owner（`tree.json`、`[tree] owner`、`[limits.owners]`）對 `--as`。
+
+### 舊的 sampan 行程
+
+某個 `sampan mcp serve` 是在目前安裝的套件寫入之前啟動的，就是升版前的版本（顯示「升版前啟動」：在那個 session 輸入 `/mcp`、
+選 sampan、Reconnect）。pane 底下沒有 `sampan mcp serve` 是「沒有 sampan 行程」；`ps`／tmux 讀不到或安裝時間不明是「無法判斷」。
+這些都從行程表讀，不看心跳，所以有沒有心跳都一樣。同一個 pane 裡舊的 `sampan send` 或 sampan 畫面不會讓 session 被標成舊。
+
+## 讀什麼、不寫什麼
+
+只讀：登記表、`folders.json`、`tree.json`、`wake.json`、`ctx.json`、`seen.json`、`dispatches.db`、更新快取、行程表、tmux
+（`list-*`、`show-*`、`display-message`、`capture-pane`）。不呼叫 `dispatch.transaction`、`lights.mark_seen`、
+`migrate.ensure`、`machine.load_or_create`、`resources.snapshot`（它們會寫）；所有外部指令都經過一個只放行讀取的 runner。
+`dispatch.load` 用讀寫連線開資料庫（`store.py` 沒有唯讀模式），但不寫入；SQLite 可能在旁邊建 `-wal`、`-shm`。
+
+## 擋不住的
+
+這是防呆，不是邊界。
+
+- 有 shell 的 agent 可以 `tmux new-window 'sampan web'`、從那個 pane 讀網址、使用網頁：那個行程上面沒有 agent。這一版網頁什麼都不能改，
+  它拿到的是所有 session 的狀態，以及它自己 owner 的畫面。
+- 網址用掉之前會留在終端機捲動紀錄和瀏覽器歷史；同帳號的行程讀得到 pane。權杖只能用一次，用過的網址已經沒用。
+- 同機其他系統帳號連得到 `127.0.0.1`，有 ssh 的人可以轉埠；權杖是唯一的防線。`Host` 要是 loopback 名稱（埠不限，ssh 轉埠用得到）。
+- 瀏覽器擴充套件讀得到網頁；agent 操作你已登入的瀏覽器分頁，拿到的就是你拿到的。
+- `--as` 是你自己說的；伺服器分不出瀏覽器前面是誰。
+- 沒重開的 `sampan web` 用的是啟動它那一版的規則；設定頁會同時顯示兩個版本。
+
+每個回應都帶 `Content-Security-Policy`（`script-src 'self'`、`frame-ancestors 'none'`）、`X-Frame-Options`、`nosniff`、`no-store`、
+`no-referrer`；所有文字用 `textContent` 放進頁面；沒有 cookie。

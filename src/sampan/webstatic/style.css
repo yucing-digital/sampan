@@ -1,0 +1,29 @@
+:root { color-scheme: light dark; --bg:#fff; --fg:#1d1f23; --mut:#6b7280; --line:#e2e5ea; --acc:#2457d6; --warn:#b45309; --bad:#b91c1c; --ok:#15803d; }
+@media (prefers-color-scheme: dark) { :root { --bg:#14161a; --fg:#e6e8eb; --mut:#98a0ac; --line:#2a2e35; --acc:#7aa2ff; --warn:#f0b35a; --bad:#f08080; --ok:#6fd08c; } }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 -apple-system, "PingFang TC", "Noto Sans TC", sans-serif; }
+a { color:var(--acc); text-decoration:none; }
+.top { display:flex; gap:16px; align-items:center; padding:8px 16px; border-bottom:1px solid var(--line); }
+.top nav { display:flex; gap:12px; }
+.top nav a[aria-current="page"] { font-weight:700; text-decoration:underline; }
+.spacer { flex:1; }
+.muted { color:var(--mut); }
+.tag { border:1px solid var(--line); border-radius:4px; padding:0 6px; font-size:12px; color:var(--mut); }
+.banner { padding:6px 16px; background:var(--warn); color:#fff; }
+.banner.bad { background:var(--bad); }
+main { padding:16px; max-width:1200px; margin:0 auto; }
+h1 { font-size:18px; margin:0 0 12px; } h2 { font-size:15px; margin:20px 0 8px; }
+table { border-collapse:collapse; width:100%; }
+th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+th { color:var(--mut); font-weight:500; font-size:12px; }
+.mono, pre { font-family: ui-monospace, Menlo, monospace; font-size:12px; }
+pre { background:rgba(127,127,127,.12); padding:8px; overflow:auto; white-space:pre-wrap; word-break:break-word; max-height:420px; }
+.lamp { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; background:var(--mut); }
+.lamp.run { background:var(--ok); } .lamp.wait { background:var(--warn); } .lamp.seen { background:var(--acc); }
+.chips { display:flex; gap:8px; flex-wrap:wrap; margin:8px 0 12px; }
+.chip { border:1px solid var(--line); border-radius:12px; padding:2px 10px; }
+.warn { color:var(--warn); } .bad { color:var(--bad); } .ok { color:var(--ok); }
+button { font:inherit; border:1px solid var(--line); background:transparent; color:inherit; border-radius:4px; padding:2px 10px; cursor:pointer; }
+.card { border:1px solid var(--line); border-radius:6px; padding:12px; margin:8px 0; }
+.kv { display:grid; grid-template-columns:140px 1fr; gap:4px 12px; }
+.other td { color:var(--mut); }

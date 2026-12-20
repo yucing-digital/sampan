@@ -34,6 +34,7 @@ COMMAND_TABLE = {
     "local-channel": ALLOWED, "hub": ALLOWED, "machine": ALLOWED, "folder": ALLOWED, "tree": ALLOWED,
     "notify": ALLOWED, "tree-op": ALLOWED, "mcp": ALLOWED, "status": ALLOWED, "plugins": ALLOWED, "doctor": ALLOWED, "migrate": ALLOWED,
     "init": ALLOWED, "update": FLAGS, "statusline": ALLOWED, "hook": ALLOWED,
+    "web": PERSON,  # 0.40: the page shows every session's state; the token is printed to the terminal, so it is a person's
     "token": PERSON,  # keeps a credential and changes the global git settings
 }
 

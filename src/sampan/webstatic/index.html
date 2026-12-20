@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>sampan 本機</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <b>sampan</b>
+  <nav id="nav">
+    <a href="#/" data-p="overview">總覽</a>
+    <a href="#/dispatches" data-p="dispatches">派工</a>
+    <a href="#/settings" data-p="settings">設定與診斷</a>
+  </nav>
+  <span id="where" class="muted"></span>
+  <span class="spacer"></span>
+  <span id="readonly" class="tag">唯讀</span>
+  <button id="logout" type="button">登出</button>
+</header>
+<div id="banner" class="banner" hidden></div>
+<main id="root"></main>
+<script src="/app.js"></script>
+</body>
+</html>

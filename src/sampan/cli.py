@@ -280,6 +280,10 @@ def build_parser():
     sy.add_argument("--prune", action="store_true",
                     help="也移除清單外的 plugin／marketplace 與 local scope 的重複安裝（先用 --dry-run 看）")
     sub.add_parser("doctor", help="檢查已知的設定問題")
+    wb = sub.add_parser("web", help="本機網頁介面（唯讀，只綁 127.0.0.1，一次性網址）；要在一般終端機執行")
+    wb.add_argument("--port", type=int, default=0, help="埠（預設：系統挑一個沒用的）")
+    wb.add_argument("--as", dest="as_owner", metavar="OWNER", help="你是誰（owner 名稱）：只有這個 owner 的 session 會給畫面；預設 [tree] owner")
+    wb.add_argument("--copy", action="store_true", help="用 pbcopy 複製網址（不要把網址放進行程參數）")
     mg = sub.add_parser("migrate", help="把資料升到新格式：登記表與資料夾（0.15）、派工搬進資料庫（0.17）；平常第一次執行任何指令就會自動做，先備份、做完比對。降版後再跑會移除降版標記、重新升級")
     mgx = mg.add_mutually_exclusive_group()
     mgx.add_argument("--dry-run", action="store_true", help="在複本上試做，印前後差異與會產生幾個 id；原檔不動")
@@ -1077,6 +1081,14 @@ def _dispatch(cfg, args):
     person_cmd = person_check.needs_person(cmd, args, cfg.mcp_confirm)
     if person_cmd is not None and person_check.refuse(cfg, run, out, person_cmd):
         return 2
+    if cmd == "web":
+        # like doctor: a page that only reads never migrates the data or removes the upgrade notice (they write)
+        if not (sys.stdin and sys.stdin.isatty() and sys.stdout.isatty()):
+            from .webcmd import NOT_A_TERMINAL
+            out(f"❌ {NOT_A_TERMINAL}")
+            return 2
+        from .webcmd import cmd_web
+        return cmd_web(cfg, run, out, port=args.port, owner=args.as_owner, copy=args.copy)
     if cmd != "doctor":
         # every command that reads or writes state sees the new formats; a failed migration stops it (files as they
         # were). Dispatches (0.17) stop only the commands that use them: save, status, ui… go on after a revert.

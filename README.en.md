@@ -89,6 +89,7 @@ The full key reference, the commands and the rules for restore are in the [usage
 
 - [Install](docs/en/install.md)
 - [Usage](docs/en/usage.md)
+- [Local web page](docs/en/web.md)
 - [Session lifecycle: active, retired and running](docs/en/lifecycle.md)
 - [SSH and tmux setup](docs/en/setup.md)
 - [The hub: messages between your own machines, and channels between people](docs/en/hub.md)

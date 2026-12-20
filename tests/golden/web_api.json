@@ -1,0 +1,155 @@
+{
+ "/api/diagnostics": {
+  "at": "str",
+  "checks": [
+   {
+    "detail": "str",
+    "level": "str",
+    "title": "str"
+   }
+  ]
+ },
+ "/api/overview": {
+  "counts": {
+   "執行中": "int",
+   "待看": "int",
+   "等人": "int",
+   "閒置": "int"
+  },
+  "limits": {
+   "by_owner": {
+    "alice": "int",
+    "bob": "int"
+   },
+   "count_mode": "str",
+   "items": {
+    "compressor": "null",
+    "level": "null",
+    "swap": "null"
+   },
+   "limit": "int",
+   "load": "str",
+   "memory": "str",
+   "outside_tmux": "int",
+   "over": "int",
+   "resources": {
+    "at": "float",
+    "compressor_pct": "null",
+    "cores": "int",
+    "level": "null",
+    "load5": "float",
+    "ram_bytes": "null",
+    "swap_total_bytes": "null",
+    "swap_used_bytes": "null",
+    "swapout_rate": "null"
+   },
+   "running": "int",
+   "starting": "int",
+   "total": "int"
+  },
+  "machine": {
+   "id": "str",
+   "name": "str"
+  },
+  "now": "str",
+  "sessions": [
+   {
+    "activity": "str",
+    "agent": "str",
+    "alias": "str",
+    "context": {
+     "limit": "int",
+     "limit_from": "str",
+     "tokens": "null",
+     "warn": "bool",
+     "window": "null"
+    },
+    "cwd": "str",
+    "folder": "str",
+    "id": "str",
+    "inbox_pending": "int",
+    "last": "null",
+    "light": "null",
+    "live": "str",
+    "mcp_state": "str",
+    "mine": "bool",
+    "model": "str",
+    "name": "str",
+    "owner": "str",
+    "parent": "str",
+    "profile": "str",
+    "registry": "str",
+    "state": "str",
+    "state_label": "str",
+    "wake": "str"
+   }
+  ],
+  "viewer": "str",
+  "web_version": "str"
+ },
+ "/api/session/mine": {
+  "dispatches": [],
+  "session": {
+   "activity": "str",
+   "agent": "str",
+   "alias": "str",
+   "context": {
+    "limit": "int",
+    "limit_from": "str",
+    "tokens": "null",
+    "warn": "bool",
+    "window": "null"
+   },
+   "cwd": "str",
+   "folder": "str",
+   "id": "str",
+   "inbox_pending": "int",
+   "last": "null",
+   "light": "str",
+   "live": "str",
+   "mcp_state": "str",
+   "mine": "bool",
+   "model": "str",
+   "name": "str",
+   "owner": "str",
+   "parent": "str",
+   "profile": "str",
+   "registry": "str",
+   "state": "str",
+   "state_label": "str",
+   "wake": "str"
+  },
+  "snapshot_available": "bool"
+ },
+ "/api/settings": {
+  "ctx": {
+   "limit": "int",
+   "mode": "str",
+   "roles": {
+    "pm": "int"
+   }
+  },
+  "processes": {
+   "installed_known": "bool",
+   "stale": []
+  },
+  "profiles": [
+   {
+    "agent": "str",
+    "disabled": "bool",
+    "name": "str",
+    "owner": "str"
+   }
+  ],
+  "tree": {
+   "explicit": "bool",
+   "mode": "str"
+  },
+  "version": {
+   "installed": "str",
+   "latest": "null",
+   "web_is_old": "bool",
+   "web_started": "str"
+  }
+ }
+}

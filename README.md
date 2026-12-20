@@ -88,6 +88,7 @@ sampan init
 
 - [安裝](docs/install.md)
 - [使用說明](docs/usage.md)
+- [本機網頁介面](docs/web.md)
 - [session 生命週期：active、retired、執行中的組合](docs/lifecycle.md)
 - [SSH 與 tmux 設定](docs/setup.md)
 - [hub：自己的幾台機器之間互傳訊息，與跨人的頻道](docs/hub.md)

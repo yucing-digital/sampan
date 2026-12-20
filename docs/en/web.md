@@ -1,0 +1,76 @@
+# `sampan web`: the local web page (0.40, read-only)
+
+`sampan web` starts a page on this machine that shows what the sampan screen shows: the sessions with their light and
+context, one session's details, the dispatches, and the settings with the doctor's results. **It changes nothing.** There
+is no button that sends, stops, restarts or cancels; every request but `GET` is answered 405 (the one `POST` trades the
+token for a key).
+
+## Start it
+
+```
+sampan web [--port N] [--as OWNER] [--copy]
+```
+
+- It is a person's command: stdin and stdout must be a terminal, and an agent's shell call is refused (`person.PERSON`).
+- It listens on `127.0.0.1` only; the address cannot be changed. The port is any free one unless `--port` says.
+- It prints one address, `http://127.0.0.1:<port>/#t=<token>`. **The address works once.** The first visit trades the token
+  for a key that the page keeps in the browser tab (`sessionStorage`) and sends in a header. A second visit with any token
+  ends the service: every key is dropped, the terminal says so, and you start `sampan web` again.
+- `--as OWNER` says who you are: only that owner's sessions get a screen snapshot. Default: `[tree] owner`.
+- `--copy` puts the address on the clipboard with `pbcopy` (stdin); `sampan web` never opens a browser, so the token does
+  not appear in a process's arguments.
+- A key unused for 30 minutes stops working; start the page again. "登出" forgets the key in the tab.
+- It does not run `migrate` and does not remove the upgrade notice (both write). If the data is not upgraded yet, the page
+  shows a warning: run any other `sampan` command first.
+
+## What is on it
+
+| Page | Shows |
+|---|---|
+| Overview | every session: light, state, context against its limit (and where the limit comes from), owner, wake, and whether its sampan process is older than the installed one |
+| Session | the same plus tree place, unread dispatches, its recent dispatches, and the last screen |
+| Dispatches | all dispatches (text cut at 200 characters in the list, in full on one dispatch) |
+| Settings and diagnostics | versions (installed, latest from the cache, the version this page was started with), profiles, old sampan processes, and the doctor's checks (read without the network) |
+
+The page polls every 4 seconds; the server answers all tabs from one reading for 3 seconds.
+
+### The last screen
+
+It can hold secrets, so it is **hidden until you press the button**, and **never given for another owner's session** (the
+server refuses, not only the page). "Another owner" is decided by the session's owner (`tree.json`, `[tree] owner`,
+`[limits.owners]`) against `--as`.
+
+### Old sampan processes
+
+A running `sampan mcp serve` that started before the installed package was written runs the version before the last update
+(it is shown as "started before the upgrade": type `/mcp` in that session, pick sampan, Reconnect). A session with no
+`sampan mcp serve` under its pane is "no sampan process"; when `ps` or tmux cannot be read, or the install time is unknown,
+it is "cannot tell". This is read from the process table, not from the heartbeats, so it is the same with or without them.
+An old `sampan send` or sampan screen in the same pane does not make the session old.
+
+## What it reads, and what it never writes
+
+Reads only: the registry, `folders.json`, `tree.json`, `wake.json`, `ctx.json`, `seen.json`, `dispatches.db`, the update
+cache, the process table and tmux (`list-*`, `show-*`, `display-message`, `capture-pane`). It does not call
+`dispatch.transaction`, `lights.mark_seen`, `migrate.ensure`, `machine.load_or_create` or `resources.snapshot` (they
+write), and it runs every command through a runner that refuses anything that is not such a read. `dispatch.load` opens the
+database read-write (there is no read-only mode in `store.py`) but does not write; SQLite may create the `-wal` and `-shm`
+files beside it.
+
+## What this does not protect
+
+A guard against accidents, not a boundary.
+
+- An agent with a shell can run `tmux new-window 'sampan web'`, read the address from that pane and use the page: the
+  process then has no agent above it. Reading the page is all it gets in this version (nothing writes), but it reads every
+  session's state and its own owner's screens.
+- The address stays in the terminal's scrollback and in the browser history until it is used; same-account processes can read
+  the pane. The token works once, so a used address is dead.
+- Any other system account on this machine can reach `127.0.0.1`, and anyone with ssh can forward the port. The token is the
+  only guard. `Host` must be a loopback name (any port, for ssh tunnels).
+- A browser extension can read the page. An agent that drives your logged-in browser tab gets what you get.
+- `--as` is what you say you are; the server cannot tell who is in front of the browser.
+- A `sampan web` left running keeps the rules of the version that started it; the settings page shows both versions.
+
+Every response carries `Content-Security-Policy` (`script-src 'self'`, `frame-ancestors 'none'`), `X-Frame-Options`,
+`nosniff`, `no-store` and `no-referrer`; all text goes into the page with `textContent`; there is no cookie.
