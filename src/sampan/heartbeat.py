@@ -13,6 +13,20 @@ MIN_VERSION = (0, 17)
 CHANNEL_MARK = ";channel"
 # the same for the local channel rules (another session on this machine): the server records `<version>;channel;local`
 LOCAL_MARK = ";local"
+# 0.39.4: the version in front is the one this process STARTED with (update.boot_version), not what is installed now. A
+# heartbeat of 0.39.3 or older has no such mark: it names the version read from the disk at every beat, so after an upgrade
+# an old process that still runs old code names the new version. Without the mark a version is not known: never use it to
+# judge whether a process is old (use the process's start time against the install for that), and compare only the part
+# before the first ";" (the marks come after it).
+BOOT_MARK = ";boot"
+
+
+def started_version(v):
+    """The version a heartbeat's process started with: the part before the first ";" when the string carries BOOT_MARK, else
+    None (not known: an older sampan, or a string no sampan wrote)."""
+    v = v or ""
+    parts = v.split(";")
+    return parts[0] or None if BOOT_MARK.lstrip(";") in parts[1:] else None
 
 
 def _iso(now):

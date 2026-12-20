@@ -103,6 +103,29 @@ class WriteTest(HeartbeatBase):
         self.assertFalse(self.beat("old", started=START, alive=lambda pid, sig: None, start_of=lambda pid: LATER))
 
 
+class StartedVersionTest(unittest.TestCase):
+    def test_only_a_string_with_the_boot_mark_names_the_version_the_process_started_with(self):
+        for v, want in (("0.39.4;boot;channel;local", "0.39.4"), ("0.39.4;boot", "0.39.4"),
+                        ("0.40.0.dev3+gabc;boot;channel", "0.40.0.dev3+gabc"),
+                        ("0.39.3;channel;local", None),  # 0.39.3 and older: the version is read from the disk at every beat
+                        ("0.39.4", None), ("", None), (None, None), (";boot", None), ("0.39.4;bootx", None),
+                        ("0.39.4;channel;boot", "0.39.4")):  # the order of the marks does not matter
+            with self.subTest(v=v):
+                self.assertEqual(heartbeat.started_version(v), want)
+
+
+class BootMarkReadersTest(HeartbeatBase):
+    def test_the_boot_mark_does_not_change_what_valid_accepts(self):
+        # a heartbeat with the boot mark is read by every existing reader the way the one without it was
+        for v in ("0.39.4;boot;channel;local", "0.39.3;channel;local"):
+            with self.subTest(v=v):
+                self.beat(version=v)
+                self.assertEqual(self.valid()["nonce"], "n1")
+                for kw in ({"channel": True}, {"local": True}):
+                    self.assertIsNotNone(heartbeat.valid(self.conn, session_id="S1", conversation="c1", now=NOW,
+                                                         alive=lambda p, s: None, start_of=lambda p: START, **kw))
+
+
 class StartTimeTest(unittest.TestCase):
     def test_parses_ps_lstart(self):
         run = FakeRunner(strict=True)
@@ -144,6 +167,14 @@ class ServerHeartbeatTest(unittest.TestCase):
         self.assertEqual((row["session_id"], row["agent"], row["conversation"], row["started"]),
                          ("S1", "claude", "conv-1", START))
         self.assertEqual(row["nonce"], s.nonce)
+
+    def test_the_heartbeat_names_the_version_the_process_started_with_and_says_so(self):
+        import sampan
+        with mock.patch.object(sampan, "BOOT_VERSION", "0.0.7"):
+            self.server().watch_once()
+        (row,) = self.inboxes()
+        self.assertEqual(row["version"], "0.0.7;boot;channel;local")
+        self.assertEqual(heartbeat.started_version(row["version"]), "0.0.7")
 
     def test_forget_on_shutdown(self):
         s = self.server()

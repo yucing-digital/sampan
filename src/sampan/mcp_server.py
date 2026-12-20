@@ -1339,7 +1339,7 @@ class Server:
             with dispatch.transaction(self.cfg.state_dir, wait_s=2) as items:
                 wrote = heartbeat.beat(items.conn, session_id=caller.id, agent=caller.agent, conversation=row.sid,
                                        nonce=self.nonce, pid=os.getpid(), started=self.started,
-                                       version=boot_version() + heartbeat.CHANNEL_MARK + heartbeat.LOCAL_MARK,
+                                       version=boot_version() + heartbeat.BOOT_MARK + heartbeat.CHANNEL_MARK + heartbeat.LOCAL_MARK,
                                        now=self.now_fn(), alive=os.kill, start_of=self.start_of)
                 if wrote and caller.agent == "claude":  # only the instance whose heartbeat counts keeps the member's identity
                     with channel.opened(self.cfg, now=self.now_fn()) as store:  # dispatches lock first, then remote.db
