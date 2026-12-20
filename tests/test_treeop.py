@@ -183,6 +183,18 @@ class RecordTest(GateBase):
         got = next(x for x in dispatch.load(self.cfg.state_dir) if x.id == d.id)
         self.assertEqual((got.state, got.reply, got.notified), ("done", "已停止 w1", False))
 
+    def test_the_helper_log_is_rotated_once_it_is_big(self):
+        log = self.cfg.state_dir / treeop.LOG_FILE
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_bytes(b"x" * (treeop.LOG_MAX_BYTES + 1))
+        treeop._rotate_log(log)
+        self.assertFalse(log.exists())
+        self.assertEqual(log.with_name(log.name + ".1").stat().st_size, treeop.LOG_MAX_BYTES + 1)
+        log.write_bytes(b"small")
+        treeop._rotate_log(log)  # small: left alone
+        self.assertEqual(log.read_bytes(), b"small")
+        treeop._rotate_log(self.cfg.state_dir / "nothing-here.log")  # missing: no error
+
     def test_ps_is_asked_with_a_timeout_and_a_timeout_is_unknown(self):
         calls = []
         def run(args, **kw):

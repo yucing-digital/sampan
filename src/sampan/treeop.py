@@ -27,6 +27,7 @@ HELPER = "tree_helper"  # {"pid", "start"} of the helper that claimed it
 GRACE_S = 30  # a record with no helper pid yet is given this long (from its creation) before it counts as lost
 START_S = 60  # a helper only claims a record this young (an old one is not run by a late `tree-op run`)
 LOG_FILE = "tree-op.log"
+LOG_MAX_BYTES = 256 * 1024  # past this the log is moved to tree-op.log.1 (one older file kept) before a helper starts
 
 
 def is_tree_op(d):
@@ -76,11 +77,21 @@ def helper_env(cfg):
     return env
 
 
+def _rotate_log(path):
+    """Keep tree-op.log from growing for ever: past LOG_MAX_BYTES it becomes tree-op.log.1 (the one before is dropped). Best effort."""
+    try:
+        if path.stat().st_size > LOG_MAX_BYTES:
+            os.replace(path, path.with_name(path.name + ".1"))
+    except OSError:
+        pass
+
+
 def spawn_helper(cfg, run, did, *, popen=subprocess.Popen):
     """Start `sampan tree-op run <did>` detached from this process (and the agent above it), and write its pid and start
     time into the record at once: a record with no pid is only trusted for GRACE_S. Returns the pid, or None when it
     could not be started (the record then fails by itself after GRACE_S)."""
     cfg.state_dir.mkdir(parents=True, exist_ok=True)
+    _rotate_log(cfg.state_dir / LOG_FILE)
     try:
         with open(cfg.state_dir / LOG_FILE, "ab") as log:
             os.chmod(cfg.state_dir / LOG_FILE, 0o600)
