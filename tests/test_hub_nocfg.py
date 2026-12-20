@@ -1,4 +1,5 @@
 """A hub host is the deployer's machine: it never ran `sampan init`, so the commands that run there must not need a config file (0.31.1)."""
+import gc
 import io
 import os
 import tempfile
@@ -31,6 +32,9 @@ class NoConfig(unittest.TestCase):
         self.addCleanup(q.stop)
 
     def run_cli(self, argv):
+        # Python 3.13 reports an unclosed sqlite connection (a hub Core an earlier test left open) when it is collected, and
+        # that can happen in the middle of this test, into the stderr captured below: collect now, outside the capture
+        gc.collect()
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
             rc = cli.main(argv)
