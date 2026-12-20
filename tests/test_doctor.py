@@ -868,10 +868,29 @@ class DispatchStoreDoctorTest(DoctorTest):
         found = [c for c in checks if "sampan MCP" in c.title]
         self.assertEqual([c.level for c in found], ["info"])
 
-    def test_no_line_without_a_db(self):
+    def test_a_missing_db_does_not_stop_the_process_check(self):
         from tests.helpers import status_row
-        checks = self.checks(rows_fn=self.rows(status_row("alpha-dev", sid="s1", id="id1")))
-        self.assertFalse([c for c in checks if "sampan MCP" in c.title])
+        self.world([("alpha-dev", 200)], [(200, 1, "zsh", "-zsh"), (201, 200, "claude", "claude --name a")])
+        checks = self.checks(rows_fn=self.rows(status_row("alpha-dev", sid="s1", id="id1")), start_of=lambda pid: "S")
+        found = [c for c in checks if "sampan MCP" in c.title]
+        self.assertEqual([c.level for c in found], ["warn"])
+        self.assertIn("稍後再跑", found[0].detail)
+
+    def test_the_framework_python_and_a_space_in_the_path(self):
+        from tests.helpers import status_row
+        self.init_db()
+        framework = "/Library/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python"
+        spaced = "/Users/my name/.local/share/uv/tools/sampan/bin/python3 /Users/my name/.local/bin/sampan mcp serve"
+        self.world([("alpha-dev", 100), ("beta-dev", 200)],
+                   [(100, 1, "zsh", "-zsh"), (101, 100, "claude", "claude --name a"),
+                    (102, 101, "Python", f"{framework} /u/.local/bin/sampan mcp serve"),
+                    (200, 1, "zsh", "-zsh"), (201, 200, "claude", "claude --name b"), (202, 201, "python3", spaced)])
+        checks = self.checks(rows_fn=self.rows(status_row("alpha-dev", id="id1"), status_row("beta-dev", id="id2")),
+                             start_of=lambda pid: "S")
+        found = [(c.level, c.title) for c in checks if "sampan MCP" in c.title]
+        self.assertEqual([lv for lv, _ in found], ["info"])  # alpha parsed (ok), beta cannot be read: unknown, not missing
+        self.assertIn("beta-dev", found[0][1])
+        self.assertNotIn("alpha-dev", found[0][1])
 
     def test_unreadable_db_and_registry_error_are_reported(self):
         from sampan import store
@@ -882,6 +901,7 @@ class DispatchStoreDoctorTest(DoctorTest):
         broken = [c for c in checks if "派工資料庫" in c.title]
         self.assertEqual([c.level for c in broken], ["fail"])
         self.assertTrue(broken[0].detail)
+        self.assertTrue([c for c in checks if "sampan MCP" in c.title])  # the process check was not hidden by it
 
     def test_registry_error_is_reported(self):
         from sampan.registry import RegistryError

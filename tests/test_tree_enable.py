@@ -577,7 +577,10 @@ class StaleProcessesTest(unittest.TestCase):
     def test_sampan_command_reads_argv_not_substrings(self):
         for args, want in (("sampan mcp serve", ["mcp", "serve"]), ("/u/bin/sampan", []),
                            ("/u/uv/tools/sampan/bin/python /u/bin/sampan ui", ["ui"]), ("python3 -m sampan status", ["status"]),
-                           ("less sampan.txt", None), ("vim /w/sampan", None), ("python3 script.py sampan", None), ("", None)):
+                           ("less sampan.txt", None), ("vim /w/sampan", None), ("python3 script.py sampan", None), ("", None),
+                           ("/Library/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python /u/bin/sampan mcp serve",
+                            ["mcp", "serve"]), ("Python3 -m sampan status", ["status"]),
+                           ("/Users/my name/bin/python3 /Users/my name/bin/sampan mcp serve", None)):
             with self.subTest(args):
                 self.assertEqual(update.sampan_command(args), want)
 

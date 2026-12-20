@@ -457,7 +457,7 @@ def running_0_16_servers(run, *, installed_at=installed_at):
     return names
 
 
-_SHIM = re.compile(r"^python[0-9.]*$")
+_SHIM = re.compile(r"^python[0-9.]*$", re.IGNORECASE)  # macOS framework Python re-executes itself as .../Python.app/Contents/MacOS/Python
 
 
 def sampan_command(args):

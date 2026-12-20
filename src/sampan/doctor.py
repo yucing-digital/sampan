@@ -665,54 +665,71 @@ def _lifecycle(cfg, run, rows_fn):
 def mcp_serve_states(run, names, start_of):
     """{tmux session name: "ok" | "none" | "unknown"} read now, from the process table (0.39.5; not from heartbeats): "ok" when a
     live `sampan mcp serve` runs under that session's pane and ps gives its start time; "none" when there is none;
-    "unknown" when ps or tmux cannot be read, or the only servers found have no readable start time (a container whose ps has
-    no lstart): that says nothing about the session, so it is never "none"."""
+    "unknown" when ps or tmux cannot be read, when the only servers found have no readable start time (a container whose ps
+    has no lstart), or when a process under the pane looks like a `sampan mcp serve` but its command line cannot be parsed
+    (a home directory with a space in it): reading something wrongly is never "none"."""
     table = list_procs(run)
     panes = Tmux(run).panes()
     if not table or panes is None:
         return {n: "unknown" for n in names}
-    servers = [p for p in table.values() if not p.zombie and (update_mod.sampan_command(p.args) or [])[:2] == ["mcp", "serve"]]
+    servers, unsure = [], []
+    for p in table.values():
+        if p.zombie:
+            continue
+        if (update_mod.sampan_command(p.args) or [])[:2] == ["mcp", "serve"]:
+            servers.append(p)
+        elif update_mod._SERVE.search(p.args):
+            unsure.append(p)  # says "sampan mcp serve" but the parser cannot tell the program: not "none", not "ok"
     out = {}
     for name in names:
         roots = [pane.pane_pid for pane in panes if pane.session == name]
         mine = [p for p in servers if any(procs.is_descendant(table, p.pid, root) for root in roots)]
-        if not mine:
-            out[name] = "none"
+        doubt = [p for p in unsure if any(procs.is_descendant(table, p.pid, root) for root in roots)]
+        if any(start_of(p.pid) is not None for p in mine):
+            out[name] = "ok"
+        elif mine or doubt:
+            out[name] = "unknown"
         else:
-            out[name] = "ok" if any(start_of(p.pid) is not None for p in mine) else "unknown"
+            out[name] = "none"
     return out
 
 
 def _dispatch_store(cfg, run, rows_fn, start_of):
-    """The state dir must not be on a Windows drive (/mnt under WSL); and the registered, running Claude sessions that have
-    no live `sampan mcp serve` under their pane are listed (0.39.5: looked up now in the process table, no longer from the
-    heartbeats, so a conversation change or a late beat cannot make it flap). A session whose server cannot be read at all
-    is listed as unknown (info), not as missing."""
+    """The state dir must not be on a Windows drive (/mnt under WSL); the dispatch database must be readable; and the
+    registered, running Claude sessions that have no live `sampan mcp serve` under their pane are listed (0.39.5: looked up
+    now in the process table, no longer from the heartbeats, so a conversation change or a late beat cannot make it flap).
+    The process check does not need the database: an unreadable one is its own failure and does not hide it. A session whose
+    server cannot be read at all is listed as unknown (info), not as missing."""
     problem = store.mnt_problem(cfg.state_dir)
     if problem:
         return [Check("fail", problem, "派工的資料庫（dispatches.db）要在 Linux 檔案系統上；sampan 不會在這裡送派工")]
-    if not (Path(cfg.state_dir) / store.DB_FILE).exists():
-        return []
+    out = []
+    if (Path(cfg.state_dir) / store.DB_FILE).exists():
+        conn = None
+        try:
+            conn = store.connect(cfg.state_dir)
+            conn.execute("SELECT 1 FROM messages LIMIT 1")
+        except (store.StoreError, sqlite3.Error, OSError) as e:
+            out.append(Check("fail", "派工資料庫讀不了", str(e)))
+        finally:
+            if conn is not None:
+                conn.close()
     try:
         rows = [r for r in rows_fn(cfg, run) if r.state == State.RUNNING and r.agent == "claude" and r.id]
     except (RegistryError, OSError) as e:
-        return [Check("warn", "讀不到登記表，沒辦法檢查 sampan MCP 行程", str(e))]
-    try:
-        conn = store.connect(cfg.state_dir)
-        conn.execute("SELECT 1 FROM messages LIMIT 1")
-        conn.close()
-    except (store.StoreError, sqlite3.Error, OSError) as e:
-        return [Check("fail", "派工資料庫讀不了，沒辦法檢查 sampan MCP 行程", str(e))]
+        return out + [Check("warn", "讀不到登記表，沒辦法檢查 sampan MCP 行程", str(e))]
+    if not rows:
+        return out  # no running Claude session: nothing to say
     states = mcp_serve_states(run, [r.name for r in rows], start_of)
     missing = [n for n in states if states[n] == "none"]
     unknown = [n for n in states if states[n] == "unknown"]
-    out = []
     if missing:
         out.append(Check("warn", "沒有 sampan MCP 行程的 Claude session：" + "、".join(missing),
-                         "它們收不到門鈴，派工會改貼全文；sampan MCP 沒載入或已結束（重開那個 session，或在裡面輸入 /mcp、選 sampan、Reconnect）"))
+                         "它們收不到門鈴，派工會改貼全文；sampan MCP 沒載入或已結束（重開那個 session，或在裡面輸入 /mcp、選 sampan、"
+                         "Reconnect）。剛開或剛 Reconnect 的 session 請稍後再跑一次 sampan doctor"))
     if unknown:
-        out.append(Check("info", "讀不到 sampan MCP 行程的啟動時間，無法判斷（不明，不算有問題）：" + "、".join(unknown)))
-    if not out:
+        out.append(Check("info", "讀不到 sampan MCP 行程的啟動時間或指令列，無法判斷（不明，不算有問題）：" + "、".join(unknown)))
+    if not missing and not unknown:
         out.append(Check("ok", "執行中的 Claude session 都有 sampan MCP 行程"))
     return out
 
