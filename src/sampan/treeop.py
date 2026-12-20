@@ -190,6 +190,15 @@ def _log(cfg, line):
     actionlog.append(cfg, "tree", [" ".join(line.split())])
 
 
+def _own_start(run, pid, tries=3):
+    """This process's start time; ps can fail or time out, so it is asked a few times before giving up (None)."""
+    for _ in range(tries):
+        start = procs.start_time(pid, run)
+        if start is not None:
+            return start
+    return None
+
+
 def _claim(cfg, run, did, now):
     """Mark the record as this process's, or raise Stop. Only a fresh, unfinished, unclaimed tree_op record is taken."""
     me = os.getpid()
@@ -202,8 +211,11 @@ def _claim(cfg, run, did, now):
         made = clock.parse_iso(d.created)
         if made is None or (now - made).total_seconds() > START_S:
             raise Stop("紀錄太舊，不執行")
-        mine = {"pid": me, "start": procs.start_time(me, run)}
         have = d.extra.get(HELPER)
+        start = _own_start(run, me)
+        if start is None and have and have.get("pid") == me:
+            start = have.get("start")  # ps failed now, but the spawner wrote it down
+        mine = {"pid": me, "start": start}  # a missing start is read as "cannot tell" (helper_state), never as the helper being alive
         if have and have.get("pid") != me and helper_alive(run, have):
             raise Stop("已經有別的 helper 認領了")
         d.extra = {**d.extra, HELPER: mine}

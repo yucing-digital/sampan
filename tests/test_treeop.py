@@ -195,6 +195,21 @@ class RecordTest(GateBase):
         self.assertEqual(log.read_bytes(), b"small")
         treeop._rotate_log(self.cfg.state_dir / "nothing-here.log")  # missing: no error
 
+    def test_a_claim_asks_ps_again_and_keeps_the_start_the_spawner_wrote(self):
+        import os
+        d = self.make_op()
+        treeop._set_helper(self.cfg, d.id, os.getpid(), "2026-12-13T12:00:00")
+        replies = iter([cp(rc=124, err="timeout"), cp(rc=124, err="timeout"), cp(rc=124, err="timeout")])
+        run = lambda args, **kw: next(replies)  # noqa: E731  ps keeps failing
+        got = treeop._claim(self.cfg, run, d.id, NOW)
+        self.assertEqual(got.extra[treeop.HELPER], {"pid": os.getpid(), "start": "2026-12-13T12:00:00"})
+
+    def test_a_claim_whose_first_ps_failed_takes_the_second_answer(self):
+        d = self.make_op()
+        replies = iter([cp(rc=124, err="timeout"), cp(out="Sun Dec 13 12:00:00 2026\n")])
+        got = treeop._claim(self.cfg, lambda args, **kw: next(replies), d.id, NOW)
+        self.assertEqual(got.extra[treeop.HELPER]["start"], "2026-12-13T12:00:00")
+
     def test_ps_is_asked_with_a_timeout_and_a_timeout_is_unknown(self):
         calls = []
         def run(args, **kw):

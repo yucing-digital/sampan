@@ -9,6 +9,7 @@ All notable changes to this project are documented here. The format follows
 - **A `stop_child` record is judged without sleeping inside the dispatches lock**: the watcher used to look at a helper that seemed gone three times 0.3 s apart while holding the lock. It now looks once per round and fails the record after the same bad sight (helper gone, or past `MAX_AGE_S` and unreadable) in three rounds in a row; the count is kept in the record.
 - **The Remote Control reset finds a restarted Claude**: `SessionPeek` looked up the pane's session file once and kept it; it now looks again every 5 seconds, so a Claude restarted in the pane is not read from its predecessor's file.
 - **`tree-op.log` no longer grows for ever**: when a helper is started and the log is over 256 KB it becomes `tree-op.log.1` (one older file kept).
+- **A helper that claims its record when `ps` fails** asks `ps` up to three times, and keeps the start time the spawner wrote when it still cannot read its own; a start of `None` is read as "cannot tell", never as alive.
 
 ## [0.39.2] - 2026-12-20
 
