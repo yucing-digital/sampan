@@ -9,8 +9,8 @@ a { color:var(--acc); text-decoration:none; }
 .spacer { flex:1; }
 .muted { color:var(--mut); }
 .tag { border:1px solid var(--line); border-radius:4px; padding:0 6px; font-size:12px; color:var(--mut); }
-.banner { padding:6px 16px; background:var(--warn); color:#fff; }
-.banner.bad { background:var(--bad); }
+.banner { padding:6px 16px; background:#b45309; color:#fff; }
+.banner.bad { background:#b91c1c; color:#fff; }
 main { padding:16px; max-width:1200px; margin:0 auto; }
 h1 { font-size:18px; margin:0 0 12px; } h2 { font-size:15px; margin:20px 0 8px; }
 table { border-collapse:collapse; width:100%; }

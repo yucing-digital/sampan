@@ -180,7 +180,7 @@ class Pages:
         if len(args[0]) > MAX_NAME:
             return self._json({"error": "no such session"}, 404)
         got = self._cached(("session", args[0]), lambda: self.reader.session(args[0]))
-        return self._json(got, 404) if got is None else self._json(got)
+        return self._json({"error": "no such session"}, 404) if got is None else self._json(got)
 
     def snapshot(self, args, **_):
         try:

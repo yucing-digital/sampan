@@ -13,10 +13,13 @@
       else if (k.slice(0, 2) === "on") el.addEventListener(k.slice(2), props[k]);
       else el.setAttribute(k, props[k]);
     });
-    kids.forEach(function (c) {
-      if (c === null || c === undefined || c === false) return;
-      el.appendChild(typeof c === "string" || typeof c === "number" ? document.createTextNode(String(c)) : c);
-    });
+    (function add(list) {
+      list.forEach(function (c) {
+        if (c === null || c === undefined || c === false) return;
+        if (Array.isArray(c)) { add(c); return; }
+        el.appendChild(typeof c === "string" || typeof c === "number" ? document.createTextNode(String(c)) : c);
+      });
+    })(kids);
     return el;
   }
   function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
@@ -28,7 +31,11 @@
   function api(path) {
     return fetch(path, { headers: { "X-Sampan-Key": sessionStorage.getItem(KEY) || "" }, cache: "no-store" }).then(function (r) {
       if (r.status === 401 || r.status === 410) { sessionStorage.removeItem(KEY); throw new Error("login"); }
-      return r.json().then(function (j) { j.__status = r.status; return j; });
+      return r.json().then(function (j) {
+        if (j === null || typeof j !== "object" || Array.isArray(j)) j = { value: j };
+        if (r.status >= 500 || (r.status === 200 && j.error)) throw new Error(j.error || ("HTTP " + r.status));
+        j.__status = r.status; return j;
+      });
     });
   }
 
