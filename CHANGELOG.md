@@ -13,6 +13,7 @@ All notable changes to this project are documented here. The format follows
 - **`sampan web` showed an empty overview in a real browser** (0.40.0 and 0.40.1): the page's element helper did not accept an array of children, so the first table (the session list, and the dispatch, profile and diagnostics tables) threw a `TypeError` and stopped the page after the title and the counts. It flattens arrays now.
 - The red error banner was invisible: `.bad` gave its text the same colour as its background. The banner has fixed colours now (white on dark red or amber).
 - An unknown session answered a bare `null` (HTTP 404) that the page could not read; it answers `{"error": "no such session"}`, and the page treats a failed read (HTTP 5xx, or an `error` answer) as an error instead of an empty page.
+- `scripts/web_smoke.py` (with `scripts/web_smoke_cdp.js`): drives a throw-away headless Chrome over every page of `sampan web` against a private fake server and saves a screenshot of each (needs Chrome and node; not in the unit suite; docs/web.md).
 - Tests: `tests/test_webapp_render.py` runs `app.js` in node (skipped when node is missing) with a fake DOM that refuses non-nodes as a browser does, against the real server's answers for every page (overview, session, dispatches, one dispatch, settings and diagnostics, and the not-found cases).
 
 ## [0.40.1] - 2026-12-20

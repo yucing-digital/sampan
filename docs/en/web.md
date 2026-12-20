@@ -75,3 +75,12 @@ A guard against accidents, not a boundary.
 
 Every response carries `Content-Security-Policy` (`script-src 'self'`, `frame-ancestors 'none'`), `X-Frame-Options`,
 `nosniff`, `no-store` and `no-referrer`; all text goes into the page with `textContent`; there is no cookie.
+
+## Development: checking the page in real Chrome
+
+`python3 scripts/web_smoke.py [output-dir]` starts a private server on a temporary config and state (fake sessions and dispatches), then
+one throw-away headless Chrome per scenario (its own profile directory and `127.0.0.1` debugging port, deleted afterwards) and takes a screenshot
+of every page: the overview, a session (with "show the last screen"), the dispatch list, one dispatch, an unknown session, settings and diagnostics,
+the token used a second time, and a wrong token. A page that shows an error banner, a console error or an exception fails the run. It needs Chrome
+and node 22 or newer (`CHROME=<path>` names the browser) and is skipped without them; it is not part of the unit tests. `tests/test_webapp_render.py`
+runs the same pages in node against a fake DOM and does not need Chrome.

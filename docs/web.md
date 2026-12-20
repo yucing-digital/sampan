@@ -64,3 +64,10 @@ session 的 owner（`tree.json`、`[tree] owner`、`[limits.owners]`）對 `--as
 
 每個回應都帶 `Content-Security-Policy`（`script-src 'self'`、`frame-ancestors 'none'`）、`X-Frame-Options`、`nosniff`、`no-store`、
 `no-referrer`；所有文字用 `textContent` 放進頁面；沒有 cookie。
+
+## 開發：用真的 Chrome 檢查前端
+
+`python3 scripts/web_smoke.py [輸出目錄]`：用暫存的設定與 state 起一個私有伺服器（假 session、假派工），再各用一個一次性的無頭 Chrome
+（自己的設定目錄與 `127.0.0.1` 除錯埠，結束就刪）逐頁截圖：總覽、session 詳情（含「顯示最後畫面」）、派工、單筆派工、找不到的 session、
+設定與診斷、權杖第二次兌換、錯誤權杖。任何頁面出現錯誤橫幅、console 錯誤或例外就失敗。需要 Chrome 和 node 22 以上（`CHROME=<路徑>` 可指定
+瀏覽器），沒有就略過；不在單元測試裡。單元測試裡的 `tests/test_webapp_render.py` 用 node 的假 DOM 跑同樣的頁面，不需要 Chrome。
