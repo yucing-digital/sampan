@@ -294,6 +294,22 @@ class RcResetTest(unittest.TestCase):
             return SessionInfo("" if len(looks) == 1 else "session_X", ALIAS, 1, 3 if typed else 2)
         self.assertIsNone(rc_rename(tmux, "%1", ALIAS, sleep=self.sleep, peek=peek))
 
+    def test_a_peek_that_returns_none_at_typing_falls_back_to_the_reading_before(self):
+        tmux = FakeTmux(ACTIVE, [MENU_CONTINUE, MENU_QR, MENU_DISCONNECT, DISCONNECTED, DISCONNECTED])
+        looks = []
+        def peek():  # read at the start, unreadable once just before typing, then the bridge is back
+            looks.append(1)
+            if len(looks) == 2:
+                return None
+            typed = any(k[0] == f"/remote-control {ALIAS}" for k in tmux.sent)
+            return SessionInfo("session_X" if typed else "", ALIAS, 1, 2)
+        self.assertIsNone(rc_rename(tmux, "%1", ALIAS, sleep=self.sleep, peek=peek))
+
+    def test_no_baseline_at_all_leaves_it_to_the_screen(self):
+        tmux = FakeTmux(ACTIVE, [MENU_CONTINUE, MENU_QR, MENU_DISCONNECT, DISCONNECTED, DISCONNECTED])
+        self.assertEqual(rc_rename(tmux, "%1", ALIAS, sleep=self.sleep, wait=2,
+                                   peek=lambda: None), "重新連線沒確認")
+
     def test_no_baseline_means_the_file_confirms_nothing(self):
         self.assertFalse(steps._reconnect_confirmed(DISCONNECTED, SessionInfo("session_X", ALIAS, 1, 2), ALIAS, None))
         self.assertTrue(steps._reconnect_confirmed(DISCONNECTED, SessionInfo("session_X", ALIAS, 1, 2), ALIAS,

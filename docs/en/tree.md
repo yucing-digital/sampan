@@ -156,6 +156,7 @@ Run `sampan tree disable` first (it also marks any open `stop_child`/`restore_ch
 8. The enable stamp is an accident guard, not a security boundary: it is checked on every use, but an agent with Bash under the same system account could forge `tree.json` (the stamp's `by` field is self-declared).
 9. Codex sessions cannot be stopped or reattached by an agent in 0.37.
 10. If the background helper dies in the middle, the record fails with "result unknown"; look at the session before trying again.
+    A stuck helper (`ps` shows it, but it never ends) does not fail the record by itself: a helper `ps` confirms alive has no time limit (only when `ps` cannot be read, after about 750 seconds, the record fails with "helper state unknown"). A person kills that helper's pid in a terminal (find it with `ps aux | grep "tree-op run <dispatch id>"`); the next round sees it gone, the record fails, and only then can `stop_child` run again.
 11. A running session's MCP server reads `config.toml` when it starts: after changing `[tree]` there, run `sampan tree disable` (it takes effect at once) and restart the sessions.
 12. If someone types into a child's input box in the moment between the empty-box check and the `/exit` that `stop_child` sends, that text is cleared.
 13. The "recently reattached" protection (`regrace_min`) counts from the `restore_child` call, and again from the finish when the background helper completes the reattach.

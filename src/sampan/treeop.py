@@ -104,7 +104,9 @@ def helper_state(run, helper):
     kind, start = procs.start_state(helper["pid"], run)
     if kind == "unknown":
         return "unknown"
-    return "alive" if kind == "ok" and (helper.get("start") is None or start == helper.get("start")) else "gone"
+    if kind == "ok" and helper.get("start") is None:
+        return "unknown"  # nothing to tell this process from a pid another one reused: not proof it is the helper
+    return "alive" if kind == "ok" and start == helper.get("start") else "gone"
 
 
 def helper_alive(run, helper):
@@ -130,11 +132,20 @@ def advance_op(cfg, run, d, now, finish, *, sleep=time.sleep):
     helper = d.extra.get(HELPER)
     if helper:
         made = clock.parse_iso(d.created)
-        if (made is not None and (now - made).total_seconds() > MAX_AGE_S
-                and helper_state(run, helper) == "unknown"):  # "cannot tell" has no end of its own: this is it
-            finish(d, "failed", now, f"{LOST_UNSURE}（超過 {MAX_AGE_S} 秒還判斷不出 helper 的狀態；sampan status 看那個 session 現在的狀態）")
-            return
-        gone = not helper_alive(run, helper)
+        over = made is not None and (now - made).total_seconds() > MAX_AGE_S
+        if over:  # "cannot tell" has no end of its own: past the limit, a helper ps keeps failing for is lost
+            state = helper_state(run, helper)
+            for _ in range(RECHECKS if state == "unknown" else 0):
+                sleep(RECHECK_S)  # one failed ps must not fail a helper that may be running (a second stop would follow)
+                state = helper_state(run, helper)
+                if state != "unknown":
+                    break
+            if state == "unknown":
+                finish(d, "failed", now, f"{LOST_UNSURE}（超過 {MAX_AGE_S} 秒還判斷不出 helper 的狀態；sampan status 看那個 session 現在的狀態）")
+                return
+            gone = state == "gone"  # one look, no second ps for the same round
+        else:
+            gone = not helper_alive(run, helper)
         for _ in range(RECHECKS if gone else 0):
             sleep(RECHECK_S)  # one look is not enough to fail a stop that may be running
             gone = not helper_alive(run, helper)

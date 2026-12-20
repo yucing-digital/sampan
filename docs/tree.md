@@ -156,6 +156,7 @@ floor_per_owner = 3    # 這版會讀但沒有作用（接回的數量檢查用 
 8. 開啟蓋章是防誤操作，不是安全邊界：每次使用都會檢查，但同一個系統帳號下能跑 Bash 的 agent 可以偽造 `tree.json`（蓋章裡的 `by` 是自己填的）。
 9. 0.37 的 agent 不能停或接回 Codex session。
 10. 背景 helper 中途死掉時，紀錄會失敗並寫「結果不明」；再試之前先看一下那個 session。
+    helper 卡死（`ps` 看得到、但一直不結束）時紀錄不會自己失敗：`ps` 確認還活著的 helper 不受時間上限（只有 `ps` 讀不出來、超過約 750 秒才判「helper 狀態不明」失敗）。要由人在終端機殺掉那個 helper 的 pid（`ps aux | grep "tree-op run <派工編號>"` 找得到），下一輪會判它已結束、紀錄失敗，之後才能再 `stop_child`。
 11. 已在跑的 session 的 MCP server 只在啟動時讀 `config.toml`：改了 `[tree]` 之後，請跑 `sampan tree disable`（立刻生效）並重開 session。
 12. 空輸入框檢查到 `stop_child` 送出 `/exit` 之間的瞬間，如果有人在那個下級的輸入框打字，那段字會被清掉。
 13. 「剛接回」的保護（`regrace_min`）從呼叫 `restore_child` 時算起；背景 helper 完成接回時會再從完成時算一次。

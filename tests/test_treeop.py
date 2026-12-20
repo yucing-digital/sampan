@@ -142,6 +142,33 @@ class RecordTest(GateBase):
         with self.assertRaises(treeop.Conflict):
             treeop.create(self.cfg, self.lead, self.w1, "stop", NOW + timedelta(seconds=treeop.MAX_AGE_S * 3))
 
+    def test_past_the_age_limit_one_failed_ps_does_not_fail_a_live_helper(self):
+        d = self.make_op()
+        treeop._set_helper(self.cfg, d.id, 4242, "2026-12-13T12:00:00")
+        replies = iter([cp(rc=2, err="ps: boom"), cp(out="Sun Dec 13 12:00:00 2026\n")])
+        calls = []
+        def run(args, **kw):
+            calls.append(args)
+            return next(replies)
+        with mock.patch.object(treeop, "RECHECK_S", 0):
+            got = send.advance(self.cfg, run, d.id, sleep=lambda s: None, status_fn=lambda c, r, snapshot_fn=None: [],
+                               now=NOW + timedelta(seconds=treeop.MAX_AGE_S + 5))
+        self.assertEqual(got.state, "sent")
+        self.assertEqual(len(calls), 2)  # one look per try, not two ps per round
+
+    def test_a_reused_pid_with_no_recorded_start_is_unknown_and_fails_past_the_age_limit(self):
+        d = self.make_op()
+        treeop._set_helper(self.cfg, d.id, 4242, None)
+        reused = FakeRunner().on(["ps", "-o", "lstart="], cp(out="Mon Dec 14 09:00:00 2026\n"))
+        self.assertEqual(treeop.helper_state(reused, {"pid": 4242, "start": None}), "unknown")
+        self.assertTrue(treeop.helper_alive(reused, {"pid": 4242, "start": None}))
+        with mock.patch.object(treeop, "RECHECK_S", 0):
+            young = send.advance(self.cfg, reused, d.id, sleep=lambda s: None, status_fn=lambda c, r, snapshot_fn=None: [],
+                                 now=NOW + timedelta(seconds=treeop.MAX_AGE_S - 5))
+            late = send.advance(self.cfg, reused, d.id, sleep=lambda s: None, status_fn=lambda c, r, snapshot_fn=None: [],
+                                now=NOW + timedelta(seconds=treeop.MAX_AGE_S + 5))
+        self.assertEqual((young.state, late.state), ("sent", "failed"))
+
     def test_a_record_failed_by_the_age_limit_becomes_done_when_the_helper_finishes(self):
         import os
         d = self.make_op()
