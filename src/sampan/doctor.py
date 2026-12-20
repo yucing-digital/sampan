@@ -1066,13 +1066,14 @@ def _source(cfg, run, probe, env, installed_run):
                                 "下次 sampan update 會改從設定的來源重裝"))
     if source == update_mod.DEFAULT_REPO:
         return checks
-    latest, reason = probe
-    if latest is not None:
-        checks.append(Check("ok", f"更新來源可連線（{host}）{from_env}"))
-    else:
-        why = {"timeout": "逾時", "none": "連得上但沒有任何版本標籤"}.get(reason, "連不上或沒有權限")
-        checks.append(Check("fail", f"連不到更新來源（{host}）：{why}{from_env}",
-                            "先跑 sampan token set；token 打錯、被撤銷或網路不通也會這樣"))
+    if probe is not None:  # None: not asked (the offline reading of the web page): no answer, no failure
+        latest, reason = probe
+        if latest is not None:
+            checks.append(Check("ok", f"更新來源可連線（{host}）{from_env}"))
+        else:
+            why = {"timeout": "逾時", "none": "連得上但沒有任何版本標籤"}.get(reason, "連不上或沒有權限")
+            checks.append(Check("fail", f"連不到更新來源（{host}）：{why}{from_env}",
+                                "先跑 sampan token set；token 打錯、被撤銷或網路不通也會這樣"))
     path = tokencmd.credential_path(env, source)
     key = tokencmd.credential_key(source)
     try:
@@ -1219,8 +1220,10 @@ def _ctx_alerts(cfg, now):
 
 def run_checks(cfg, run, *, now, uid, sampan_path=None, proc_root=PROC_ROOT, which=shutil.which, env=None,
                current=None, latest_fn=None, probe_run=None, platform=sys.platform, daemon_fn=None, rows_fn=status_rows, alive=os.kill,
-               start_of=procs.start_time):
-    """latest_fn by default uses the run passed in to look up the latest version (honouring the cache); cmd_doctor passes a version with a timeout."""
+               start_of=procs.start_time, offline=False):
+    """latest_fn by default uses the run passed in to look up the latest version (honouring the cache); cmd_doctor passes a version with a timeout.
+    offline (the web page): no network and no cache write; the latest version is only what the cache says, and the update
+    source is not probed."""
     sampan_path = sampan_path or current_sampan()
     current = current or update_mod.current_version()
     asker = probe_run or run
@@ -1228,10 +1231,14 @@ def run_checks(cfg, run, *, now, uid, sampan_path=None, proc_root=PROC_ROOT, whi
         private = update_mod.repo(env) != update_mod.DEFAULT_REPO
     except update_mod.RepoError:
         private = False
-    probe = update_mod.probe(asker, update_mod.repo(env)) if private else (None, "")  # one ls-remote for the version and the source check
-    if private:
-        update_mod.write_cache(cfg.state_dir, probe[0], now, update_mod.repo(env))
-    latest_fn = latest_fn or ((lambda: probe[0]) if private else (lambda: update_mod.check(cfg.state_dir, run=asker)[0]))
+    if offline:
+        probe = None
+        latest_fn = latest_fn or (lambda: (update_mod.read_cache(cfg.state_dir, update_mod.repo(env)) or (None, None))[0])
+    else:
+        probe = update_mod.probe(asker, update_mod.repo(env)) if private else (None, "")  # one ls-remote for the version and the source check
+        if private:
+            update_mod.write_cache(cfg.state_dir, probe[0], now, update_mod.repo(env))
+        latest_fn = latest_fn or ((lambda: probe[0]) if private else (lambda: update_mod.check(cfg.state_dir, run=asker)[0]))
     return (_version(current, latest_fn) + _source(cfg, run, probe, env, run) + _deps(cfg, which, env, platform) + _claude_versions(cfg, run) + _profile_dirs(cfg) + _owners(cfg, uid) + _plugins(cfg) + _auth(cfg, run) + _two_logins(cfg, run, platform) + _stale(cfg, run)
             + _hooks(cfg) + _statusline(cfg, now) + _codex(cfg) + _codex_registered(cfg, run) + _codex_daemon(cfg, run, daemon_fn) + _mcp(cfg) + _detach_key(cfg, run) + _tmux_conf(cfg, run) + _multi_agent(cfg, run, proc_root) + _action_log(cfg) + _data_format(cfg)
             + _profile_mismatch(cfg, run, rows_fn)
@@ -1249,10 +1256,24 @@ def run_checks(cfg, run, *, now, uid, sampan_path=None, proc_root=PROC_ROOT, whi
                [Check("info", "這台不是 macOS，沒有自動存檔排程（需要時自己跑 sampan save，或用 cron／systemd timer）")]))
 
 
+def as_json(checks):
+    """The checks as plain dicts (level, title, detail): what the web page shows. The judgement (run_checks) and the printing
+    (render_lines) are two functions; this is the third reading of the same list."""
+    return [{"level": c.level, "title": c.title, "detail": c.detail} for c in checks]
+
+
+def render_lines(checks):
+    """The lines `sampan doctor` prints for these checks."""
+    out = []
+    for c in checks:
+        out.append(f"{ICON[c.level]} {c.title}")
+        if c.detail and c.level != "ok":
+            out.append(f"     → {c.detail}")
+    return out
+
+
 def cmd_doctor(cfg, run, out):
     checks = run_checks(cfg, run, now=datetime.now(timezone.utc), uid=os.getuid(), probe_run=update_mod._run)
-    for c in checks:
-        out(f"{ICON[c.level]} {c.title}")
-        if c.detail and c.level != "ok":
-            out(f"     → {c.detail}")
+    for line in render_lines(checks):
+        out(line)
     return 1 if any(c.level == "fail" for c in checks) else 0
