@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.40.1] - 2026-12-20
+
+**Upgrading**: nothing new to do; `TREE_RULES` is unchanged, so no new `sampan tree enable`. Anyone who started `sampan web` on Linux with 0.40.0 should upgrade to 0.40.1 and start it again.
+
+### Fixed
+- **The diagnostics page of `sampan web` rewrote `state/resources.json` (and created `resources.lock`) on Linux**: its memory check (`limits.doctor_lines` → `limits.report` → `resources.snapshot`) keeps that file fresh whenever the machine gives swap counters (Linux always; macOS in the tests never, which is why it was not seen there). `resources.snapshot` has `write=False` now; `doctor.run_checks(offline=True)`, the overview and `limits.doctor_lines(readonly=True)` use it, so the page writes nothing on any platform. A test gives every platform a Linux-like reading.
+- The golden field lists of the web API compare `null` and empty lists as wildcards (a reading this platform cannot give) and were pinned from a Linux run.
+- Tests: the no-config hub install test collects garbage before it captures stderr (Python 3.13 reports an unclosed sqlite connection of an earlier test when it is collected, which could land in the capture); a connection a new test left open is closed.
+
 ## [0.40.0] - 2026-12-20
 
 **Upgrading**: nothing new to do; `TREE_RULES` is unchanged, so no new `sampan tree enable`. `sampan web` is new and optional.
