@@ -5,6 +5,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-20
+
+**Upgrading**: nothing new to do; `TREE_RULES` is unchanged, so no new `sampan tree enable`. A `sampan` process that is still running an older version (a watcher, an old MCP server) keeps the old rule until it is restarted; the heartbeat is written the same way, so old and new readers work side by side.
+
+### Changed
+- **Heartbeats: a reader no longer asks how old the heartbeat is** (second step of the heartbeat plan). `heartbeat.valid()`, which the doorbell, `sampan channel`, `sampan local-channel`, the context guard and the local-channel check all read, used to ignore a heartbeat older than 120 seconds. It now asks only that the `sampan mcp serve` process is there: its pid is alive, its start time is the recorded one (a pid reused by another process, or a start time `ps` cannot give, is no match), and the version and `;channel` / `;local` marks fit. The writer is unchanged (every 30 seconds; it still removes another instance's row that stopped beating for 120 seconds).
+- What this changes for the person sending: a target whose MCP server is alive but busy or stuck (no heartbeat for minutes) used to be pasted the full text at once; now it is rung first. If nobody takes the ring, the existing fallback applies: the turn ends without `inbox_take` (or the ring never shows up after 15 seconds) and the same message is pasted in full (`門鈴沒人應，改用貼全文`); at most 10 minutes after the ring in any case. A message through a hub channel or a local channel is never pasted: a stuck session used to be left alone (`wait`), now it is rung, and again every 30 minutes until the message's own 48 hours end it.
+- `sampan dispatches inbox` and `--by-target` say `sampan 行程在（最後心跳 N 前）` or `sampan 行程不在了（最後心跳 N 前）` instead of `心跳 N 前` / `心跳已失效`.
+- A session that is not running is still never rung: `_deliver` looks at the target's state before it plans a ring, so a sampan process that outlived its agent is not enough.
+
+### Fixed
+- `install.sh` uses `tr '[:upper:]' '[:lower:]'` (shellcheck SC2018, SC2019); the behaviour is the same.
+
+### Tests
+- The golden field lists of the web API compare `null` and empty lists as wildcards only against what a platform may not give (a scalar or an empty list); `null` against a dict or a non-empty list now fails. A test pins this.
+- `tests/test_webview.py`: a test for the memory-sample note (`resources._note`) with `write=False`, and a comment on what the `boom` patch set cannot see (a write inside a broad `except`: the unchanged-files comparison is the real check). `tests/test_hub_nocfg.py`: the comment names the real source of the leaked sqlite connection.
+- Heartbeat tests: a beat of any age counts while the process is there; a reused pid and an unreadable start time do not; an old beat rings, an unanswered ring falls back to the full text, the 15-second grace; a process that outlived its session or agent is not rung; a stuck local-channel target is rung every 30 minutes until the message expires.
+
 ## [0.40.2] - 2026-12-20
 
 **Upgrading**: nothing new to do; `TREE_RULES` is unchanged, so no new `sampan tree enable`. Anyone who started `sampan web` with 0.40.0 or 0.40.1 should upgrade and start it again: those pages showed no table in a real browser.
