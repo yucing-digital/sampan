@@ -5,8 +5,9 @@ the tree rules (see sampan/treerules.py). `python -m tests.tree_rules_ast` print
 Every node is written as its class and its fields by name; a list is written with its opening, its length and its closing, so
 moving a statement in or out of an `if` changes the text; None and an empty list are written (a field that only some Python
 versions have, `type_params`, `kind`, `type_comment`, is left out). A constant is its type and its repr. The text of a refusal
-(the message argument of deny/ToolError/Stop/Conflict, the `reason=` keyword, and the text a rule function returns) is
-`<msg>`; an empty string stays an empty string, because in those functions "" means "passes".
+(the message argument of deny/ToolError/Stop/Conflict/TreeError/ConfigError/hard…, the `reason=` keyword, and the text a rule
+function returns) is `<msg>`, f-strings included; an f-string anywhere else is an ordinary expression (a comparison with
+f"agent:{caller_id}" is a rule). An empty string stays an empty string, because in those functions "" means "passes".
 """
 import ast
 import hashlib
@@ -14,7 +15,7 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parent.parent / "src" / "sampan"
 SKIP_FIELDS = {"type_params", "kind", "type_comment", "ctx"}
-MSG_CALLS = {"deny", "ToolError", "Stop", "Conflict"}
+MSG_CALLS = {"deny", "ToolError", "Stop", "Conflict", "TreeError", "_bad", "_runtime_bad", "ConfigError", "hard"}
 MSG_RETURNS = {"stamp_problem", "switch_on", "old_process_problem", "recheck_restore"}
 
 
@@ -49,8 +50,6 @@ def ser(node, fn=""):
                 value = _body_without_docstring(value)
             parts.append(f"{name}={ser(value, fn)}")
         return f"{type(node).__name__}(" + ";".join(parts) + ")"
-    if isinstance(node, ast.JoinedStr):
-        return "<fstr>"
     if isinstance(node, ast.Call) and _call_name(node) in MSG_CALLS:
         args = [("<msg>" if _is_text(a) else ser(a, fn)) for a in node.args]
         kws = [f"{k.arg}={'<msg>' if k.arg == 'reason' and _is_text(k.value) else ser(k.value, fn)}" for k in node.keywords]
@@ -116,7 +115,10 @@ ENTRIES = {
     "mcp_server.py": ("mcp_server.py", ("_tree_caller", "_tree_gate", "tool_stop_child", "tool_restore_child", "mcp_caller")),
     "ids.py": ("ids.py", ("resolve",)),
     "treecmd.py": ("treecmd.py", ("record_new_session", "parent_verdict", "confirm_verdict", "_guard", "_enable")),
-    "send.py": ("send.py", ("lookup_caller", "caller_kind", "_owes_notice")),
+    "send.py": ("send.py", ("lookup_caller", "caller_kind", "_owes_notice", "_restore_work")),
+    "__init__.py": ("__init__.py", None),
+    "update.py": ("update.py", ("current_version", "clean_release", "base_version", "installed_at")),
+    "treeenable.py": ("treeenable.py", ("stamp", "run_checks", "notify_problems")),
     "lights.py": ("lights.py", ("light",)),
     "session_run.py": ("session_run.py", ("in_worktree",)),
     "usage.py": ("usage.py", ("near_limit",)),

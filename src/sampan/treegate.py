@@ -125,17 +125,17 @@ def old_process_problem(installed_at=update.installed_at):
     string does not move when it is edited, is judged by the install time as well."""
     import sampan
     who = f"行程 {_process_kind()}，pid {os.getpid()}"
-    now_v, boot_v = update.current_version(), sampan.BOOT_VERSION
+    now_v, boot_v = update.current_version(), getattr(sampan, "BOOT_VERSION", None)  # a process of 0.39.2 or older has none
     if not now_v or now_v == "unknown" or not boot_v or boot_v == "unknown":
         return OldProcess(f"讀不出 sampan 的版本，無法確認這個行程（{who}）是不是升版前開的")
     if now_v != boot_v:
-        return OldProcess(f"這個 session 是升版前開的（{who}；開啟時 {boot_v}，現在 {now_v}；用的是舊規則），請重開它再用")
+        return OldProcess(f"這個行程是升版前啟動的（{who}；啟動時 {boot_v}，現在 {now_v}；用的是舊規則），請重開它再用")
     if update.clean_release(now_v) is None:
         at = installed_at() if callable(installed_at) else installed_at
-        if at is None or sampan.BOOT_INSTALLED_AT is None:
+        if at is None or getattr(sampan, "BOOT_INSTALLED_AT", None) is None:
             return OldProcess(f"查不出 sampan 的安裝時間，無法確認這個行程（{who}）是不是升版前開的")
-        if at > sampan.BOOT_INSTALLED_AT + INSTALL_SLACK_S:
-            return OldProcess(f"這個 session 是升版前開的（{who}；開發版，程式在它開啟後又裝過；用的是舊規則），請重開它再用")
+        if at > getattr(sampan, "BOOT_INSTALLED_AT") + INSTALL_SLACK_S:
+            return OldProcess(f"這個行程是升版前啟動的（{who}；開發版，程式在它啟動後又裝過；editable 安裝的安裝時間不會動，這項檢查對它無效；用的是舊規則），請重開它再用")
     return ""
 
 
@@ -172,7 +172,9 @@ def stamp_problem(cfg, tr, installed_at=update.installed_at):
     if stamp.get("by") != "human":
         return "enable 戳記不是人寫的"
     rules = stamp.get("rules")
-    if type(rules) is not int:
+    if rules is not None and type(rules) is not int:
+        return f"enable 戳記的規則版本欄位壞了（{rules!r}），要重新 sampan tree enable"
+    if rules is None:
         return "這版起戳記改綁 tree 規則版本，要重新 sampan tree enable 一次；之後只有改了 tree 規則的版本才要重跑"
     if rules > treerules.TREE_RULES:
         return f"戳記是較新版 sampan 寫的（規則 {rules}，這版 {treerules.TREE_RULES}）：請升級，或在這版重新 sampan tree enable"

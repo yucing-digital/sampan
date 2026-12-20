@@ -56,9 +56,19 @@ class RecordTest(GateBase):
 
     def rounds(self, run, did, now, n):
         got = None
-        for _ in range(n):
-            got = send.advance(self.cfg, run, did, sleep=lambda s: None, status_fn=lambda c, r, snapshot_fn=None: [], now=now)
+        for i in range(n):  # half a second apart: rounds closer than LOOK_GAP_S are one look
+            got = send.advance(self.cfg, run, did, sleep=lambda s: None, status_fn=lambda c, r, snapshot_fn=None: [],
+                               now=now + timedelta(seconds=0.5 * i))
         return got
+
+    def test_rounds_closer_than_the_gap_are_one_look(self):
+        d = self.make_op()
+        treeop._set_helper(self.cfg, d.id, 4242, "start")
+        with mock.patch.object(treeop, "helper_state", lambda run, h: "gone"):
+            for _ in range(10):  # several watchers in the same instant
+                got = send.advance(self.cfg, FakeRunner(strict=True), d.id, sleep=lambda s: None,
+                                   status_fn=lambda c, r, snapshot_fn=None: [], now=NOW + timedelta(minutes=5))
+        self.assertEqual(got.state, "sent")
 
     def test_a_record_without_a_helper_is_given_a_grace_period(self):
         d = self.make_op()
@@ -626,7 +636,7 @@ class RecheckTest(GateBase):
         with mock.patch.object(sampan, "BOOT_VERSION", "0.36.0"):
             why = treeop.recheck_restore(self.cfg, FakeRunner(strict=True), self.d, NOW)
         self.assertIsInstance(why, treegate.OldProcess)
-        self.assertIn("升版前開的", why)
+        self.assertIn("升版前啟動的", why)
         self.assertIn(f"pid {__import__('os').getpid()}", why)
         for boot in ("unknown", None):
             with mock.patch.object(sampan, "BOOT_VERSION", boot):
@@ -809,7 +819,7 @@ class RestoreWorkTreeBranchTest(GateBase):
         self.assertEqual((self.record().state, self.record().reason), ("failed", "不是你停的"))
 
     def test_a_process_older_than_the_install_leaves_the_record_to_a_newer_one(self):
-        old = treegate.OldProcess("這個 session 是升版前開的")
+        old = treegate.OldProcess("這個 session 是升版前啟動的")
         started = []
         with mock.patch.object(treeop, "recheck_restore", lambda cfg, run, d, now: old), \
                 mock.patch("sampan.restore.start_one", lambda *a, **k: started.append(1) or ""):
@@ -819,6 +829,15 @@ class RestoreWorkTreeBranchTest(GateBase):
         self.assertEqual(rec.state, "queued")  # not failed: another process may carry it out
         self.assertEqual(rec.extra.get("restore_phase", ""), "")
         self.assertIn("等升版後的行程接手", rec.reason)
+
+    def test_handing_back_an_old_record_fails_it_instead_of_waiting_for_ever(self):
+        old = treegate.OldProcess("這個行程是升版前啟動的")
+        treeop.hand_back(self.cfg, self.d.id, old, NOW + timedelta(seconds=treeop.WAKE_MAX_AGE_S + 5))
+        self.assertEqual(self.record().state, "failed")
+        self.assertIn("沒有新的行程接手", self.record().reason)
+        e = treeop.create_restore(self.cfg, rows()[0], rows()[1], NOW)  # the failed one no longer blocks a new request
+        treeop.hand_back(self.cfg, e.id, old, NOW + timedelta(seconds=5))
+        self.assertEqual(next(x for x in dispatch.load(self.cfg.state_dir) if x.id == e.id).state, "queued")
 
     def test_no_room_at_the_last_check_fails_the_tree_record_and_never_queues(self):
         gate = mock.Mock(passed=False, outcome=mock.Mock(verdict=mock.Mock(reason="執行中 5／上限 5")))

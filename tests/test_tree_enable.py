@@ -111,7 +111,7 @@ class EnableTest(Base):
             ok, why = treegate.switch_on(self.cfg, self.tree(), installed_at=INSTALLED)
         self.assertFalse(ok)
         self.assertIsInstance(why, treegate.OldProcess)
-        self.assertIn("升版前開的", why)
+        self.assertIn("升版前啟動的", why)
 
     def test_a_stamp_written_now_carries_the_rules_version_and_the_settings_digest(self):
         self.enable()
@@ -384,9 +384,11 @@ class StampTest(Base):
         self.put(rules=treerules.TREE_RULES + 1)
         self.assertIn("請升級", self.problem())
         self.assertIn("較新版", self.problem())
-        for bad in (None, "1", True, 1.0):
+        self.put(rules=None)
+        self.assertIn("改綁 tree 規則版本", self.problem())
+        for bad in ("1", True, 1.0):  # a damaged field is not "an old stamp"
             self.put(rules=bad)
-            self.assertIn("改綁 tree 規則版本", self.problem(), repr(bad))
+            self.assertIn("欄位壞了", self.problem(), repr(bad))
         tree.edit(self.state, lambda t: t.extra[tree.STAMP_KEY].pop("rules", None))
         self.assertIn("改綁 tree 規則版本", self.problem())
 

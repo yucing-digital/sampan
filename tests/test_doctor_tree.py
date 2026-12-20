@@ -253,6 +253,20 @@ class SectionTest(Base):
         self.assertTrue(any(c.level == "info" and "總開關已開" in c.title and "規則版本 1" in c.title for c in checks), self.levels())
         self.assertFalse([c for c in checks if c.level == "warn"])
 
+    def test_the_notify_warning_does_not_hide_the_unconfirmed_parents(self):
+        self.make(self.SWITCH + "enabled = true\n")
+        self.stamp()
+        self.edit_tree_unconfirmed()
+        checks = self.checks()
+        self.assertTrue(any(c.level == "info" and "還沒確認" in c.title for c in checks), self.levels())
+        self.assertTrue(any(c.level == "warn" and "通知可能失效" in c.title for c in checks), self.levels())
+
+    def edit_tree_unconfirmed(self):
+        def fn(t):
+            e = t.ensure(S1)
+            e.parent, e.set_by, e.confirmed_at = S1, "new_session:x", ""
+        tree.edit(self.state, fn)
+
     def test_a_valid_stamp_with_a_notify_nobody_tested_is_a_warn_but_not_a_refusal(self):
         self.make(self.SWITCH + "enabled = true\n")
         self.stamp()
@@ -268,6 +282,8 @@ class SectionTest(Base):
         self.make(self.SWITCH + "enabled = true\n")
         self.stamp(rules=None)
         self.assertTrue(any(c.level == "warn" and "改綁 tree 規則版本" in c.title for c in self.checks()), self.levels())
+        self.stamp(rules="oops")
+        self.assertTrue(any(c.level == "warn" and "欄位壞了" in c.title for c in self.checks()), self.levels())
 
     def test_a_stale_stamp_is_a_warn(self):
         self.make(self.SWITCH + "enabled = true\n")

@@ -3,16 +3,19 @@ Regenerate with `python -m tests.test_tree_rules` only together with a TREE_RULE
 RULES_SEEN = 1
 
 HASHES = {
-    "config.py": "dce7d485282ee781",
-    "ids.py": "954becf2869f158e",
+    "__init__.py": "356c0a47eafb19d8",
+    "config.py": "22977baff64ca46e",
+    "ids.py": "86c2114ca1ce29fe",
     "lights.py": "d1882a4db9b91a64",
-    "mcp_server.py": "3ee0f6e77570632c",
-    "send.py": "2268a4ef4bd32936",
+    "mcp_server.py": "0f45b7e7c7d7f101",
+    "send.py": "25269531c6bb7851",
     "session_run.py": "99acfbe1a160d4f1",
-    "tree.py": "25960f9b5b56a2f4",
-    "treecmd.py": "dc0a3572fc939361",
-    "treegate.py": "b5d52419b8450267",
-    "treeop.py": "9c5c2d43178f7fd8",
+    "tree.py": "47ecd57fce10c016",
+    "treecmd.py": "2ed42a4e034b6b77",
+    "treeenable.py": "2d0fc40bae106753",
+    "treegate.py": "0fe38e4a08e56d56",
+    "treeop.py": "64d9607aab23b2e7",
+    "update.py": "581850c11e732c1a",
     "usage.py": "a31cb4cc4b490c60"
 }
 
@@ -24,6 +27,10 @@ GOLDEN = {
     "common: a grandchild": [
         False,
         "hard"
+    ],
+    "common: a parent set by new_session but confirmed counts": [
+        True,
+        ""
     ],
     "common: a process older than the install": [
         False,
@@ -37,7 +44,7 @@ GOLDEN = {
         False,
         "hard"
     ],
-    "common: another owner (multi)": [
+    "common: another owner's child is refused (multi)": [
         False,
         "hard"
     ],
@@ -89,8 +96,28 @@ GOLDEN = {
         False,
         ""
     ],
+    "op: a restore request that waited too long": [
+        True,
+        ""
+    ],
+    "op: a second restore request of the same caller is refused": [
+        False,
+        ""
+    ],
     "op: a second stop of the same session is refused": [
         False,
+        ""
+    ],
+    "op: a stop is recorded as done by the caller, not the target": [
+        True,
+        ""
+    ],
+    "op: the last check before a launch stops a reattach that is not allowed": [
+        False,
+        ""
+    ],
+    "rate: a refunded call is not counted": [
+        True,
         ""
     ],
     "rate: the parent's calls run out": [
@@ -193,7 +220,15 @@ GOLDEN = {
         False,
         "hard"
     ],
+    "stop: idle exactly idle_min passes": [
+        True,
+        ""
+    ],
     "stop: idle_min 0 turns the idle rule off": [
+        True,
+        ""
+    ],
+    "stop: just under soft_ctx passes": [
         True,
         ""
     ],
@@ -202,6 +237,10 @@ GOLDEN = {
         "hard"
     ],
     "stop: not running": [
+        False,
+        "hard"
+    ],
+    "stop: one over soft_ctx is refused": [
         False,
         "hard"
     ],

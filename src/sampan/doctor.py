@@ -410,14 +410,13 @@ def _tree_switch(cfg, tr, t, by_id):
     if t.enabled:
         pending = sum(1 for i, e in tr.entries.items() if e.parent and not e.confirmed_at and i in by_id)
         text = f"總開關已開：戳記 {stamp.get('at', '?')}（規則版本 {stamp.get('rules', '?')}，寫於 sampan {stamp.get('version', '?')}）"
+        out = [Check("info", text + (f"；{pending} 個上級還沒確認（不生效）" if pending else ""), "sampan tree confirm <session>" if pending else "")]
         owners = sorted({tree_mod.effective_owner(cfg, tr, r)[0] for r in by_id.values() if r.state != "retired"} - {""})
         stale_notify = treeenable.notify_problems(cfg, owners, datetime.now(timezone.utc))
-        if stale_notify:
-            return [Check("warn", text + "；通知可能失效：" + "；".join(stale_notify),
-                          "工具照常運作（戳記不看通知），但上級收不到提醒；照上面的指令重測")]
-        if pending:
-            return [Check("info", text + f"；{pending} 個上級還沒確認（不生效）", "sampan tree confirm <session>")]
-        return [Check("info", text)]
+        if stale_notify:  # the stamp does not look at notify again: this is the only place that says so
+            out.append(Check("warn", "總開關已開，但通知可能失效：" + "；".join(stale_notify),
+                             "工具照常運作（戳記不看通知），但上級收不到提醒；照上面的指令重測"))
+        return out
     if stamp is not None and not problem:
         return [Check("info", "有 enable 戳記但 [tree] enabled 不是 true：總開關沒開", "要用就把 config.toml 的 [tree] enabled 改成 true")]
     return []

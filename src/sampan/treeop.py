@@ -133,14 +133,22 @@ LOST_UNSURE = "helper 狀態不明"  # the age limit's own reason; _done treats 
 # shows alive keeps its record `sent` however old it is (a second stop of the same pane must stay refused).
 MAX_AGE_S = 60 + 90 + 600
 RECHECKS = 2  # a helper that looks gone (or, past MAX_AGE_S, unreadable) is seen this many more rounds in a row before the record fails
-LOOKS = "tree_looks"  # {"kind": "gone"|"unsure", "n": rounds in a row}: kept in the record, so no round has to sleep inside the lock
+LOOKS = "tree_looks"  # {"kind": "gone"|"unsure", "n": rounds in a row, "at": time of the last one}: kept in the record, so no round has to sleep inside the lock
+LOOK_GAP_S = 0.3  # two rounds closer than this (several watchers at once) count as one look
 
 
-def _count_look(d, kind):
-    """One more round that saw `kind`; the number of rounds in a row (a different sight, or none, starts again)."""
+def _count_look(d, kind, now):
+    """One more round that saw `kind`; the number of rounds in a row (a different sight, or none, starts again). A round less than
+    LOOK_GAP_S after the last one is the same look and is not counted."""
     have = d.extra.get(LOOKS) or {}
-    n = have.get("n", 0) + 1 if have.get("kind") == kind else 1
-    d.extra = {**d.extra, LOOKS: {"kind": kind, "n": n}}
+    at = now.timestamp()
+    if have.get("kind") == kind:
+        if 0 <= at - have.get("at", 0) < LOOK_GAP_S:
+            return have.get("n", 1)
+        n = have.get("n", 0) + 1
+    else:
+        n = 1
+    d.extra = {**d.extra, LOOKS: {"kind": kind, "n": n, "at": at}}
     return n
 
 
@@ -163,7 +171,7 @@ def advance_op(cfg, run, d, now, finish):
         if kind is None:
             _clear_looks(d)
             return
-        if _count_look(d, kind) > RECHECKS:
+        if _count_look(d, kind, now) > RECHECKS:
             if kind == "gone":
                 finish(d, "failed", now, f"{LOST}（sampan status 看那個 session 現在的狀態）")
             else:
@@ -202,6 +210,7 @@ def _own_start(run, pid, tries=3):
 def _claim(cfg, run, did, now):
     """Mark the record as this process's, or raise Stop. Only a fresh, unfinished, unclaimed tree_op record is taken."""
     me = os.getpid()
+    mine_start = _own_start(run, me)  # asked before the lock is taken: ps may be slow
     with dispatch.transaction(cfg.state_dir, keep_days=cfg.keep_days, ids=[did]) as items:
         d = next((x for x in items if x.id == did), None)
         if d is None or not is_tree_op(d) or d.extra.get(TREE_OP) != "stop":
@@ -212,9 +221,7 @@ def _claim(cfg, run, did, now):
         if made is None or (now - made).total_seconds() > START_S:
             raise Stop("紀錄太舊，不執行")
         have = d.extra.get(HELPER)
-        start = _own_start(run, me)
-        if start is None and have and have.get("pid") == me:
-            start = have.get("start")  # ps failed now, but the spawner wrote it down
+        start = have.get("start") if have and have.get("pid") == me and have.get("start") else mine_start  # the spawner's, if it wrote one
         mine = {"pid": me, "start": start}  # a missing start is read as "cannot tell" (helper_state), never as the helper being alive
         if have and have.get("pid") != me and helper_alive(run, have):
             raise Stop("已經有別的 helper 認領了")
@@ -460,15 +467,21 @@ def hand_back(cfg, did, why, now):
     """A process that started before an upgrade may not launch a restore_child record (its rules are the old ones): it takes its
     claim back instead of failing the record, so a newer process (the upgraded daemon, or the helper) can carry it out."""
     from . import send_restore
+    expired = False
     try:
         with dispatch.transaction(cfg.state_dir, keep_days=cfg.keep_days, ids=[did]) as items:
             d = next((x for x in items if x.id == did), None)
-            if d is not None and d.state == "queued":
+            made = clock.parse_iso(d.created) if d is not None else None
+            if d is not None and d.state == "queued" and made is not None and (now - made).total_seconds() > WAKE_MAX_AGE_S:
+                expired = True  # nobody is going to take it over in time: failing is always safe
+            elif d is not None and d.state == "queued":
                 launches = max(0, d.extra.get(send_restore.LAUNCHES, 0) - 1)
                 d.extra = {**d.extra, send_restore.PHASE: "", send_restore.LAUNCHES: launches}
                 d.reason = f"等升版後的行程接手：{why}"
     except (OSError, dispatch.DispatchError):
-        pass
+        return
+    if expired:
+        fail_wake(cfg, did, f"{why}（等了太久，沒有新的行程接手，不接回）", now)
 
 
 def fail_wake(cfg, did, why, now):
