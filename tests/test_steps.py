@@ -285,6 +285,20 @@ class RcResetTest(unittest.TestCase):
             return SessionInfo("" if len(looks) == 1 else "session_X", ALIAS, 1, 2)
         self.assertEqual(rc_rename(tmux, "%1", ALIAS, sleep=self.sleep, wait=2, peek=peek), "重新連線沒確認")
 
+    def test_session_file_written_since_before_typing_confirms_with_the_same_bridge(self):
+        tmux = FakeTmux(ACTIVE, [MENU_CONTINUE, MENU_QR, MENU_DISCONNECT, DISCONNECTED, DISCONNECTED])
+        looks = []
+        def peek():  # bridge down at first; the same bridge when typing; written again once the alias is typed
+            looks.append(1)
+            typed = any(k[0] == f"/remote-control {ALIAS}" for k in tmux.sent)
+            return SessionInfo("" if len(looks) == 1 else "session_X", ALIAS, 1, 3 if typed else 2)
+        self.assertIsNone(rc_rename(tmux, "%1", ALIAS, sleep=self.sleep, peek=peek))
+
+    def test_no_baseline_means_the_file_confirms_nothing(self):
+        self.assertFalse(steps._reconnect_confirmed(DISCONNECTED, SessionInfo("session_X", ALIAS, 1, 2), ALIAS, None))
+        self.assertTrue(steps._reconnect_confirmed(DISCONNECTED, SessionInfo("session_X", ALIAS, 1, 2), ALIAS,
+                                             SessionInfo("", ALIAS, 1, 2)))
+
     def test_old_active_in_scrollback_without_menu_escapes(self):
         # resumed: the old "is active" line passes step 1 before the new bridge is up; no menu → Escape, no Enter
         tmux = FakeTmux(OLD_RESET, [OLD_RESET])

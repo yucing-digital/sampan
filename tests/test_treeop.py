@@ -128,7 +128,35 @@ class RecordTest(GateBase):
         self.assertEqual(at(treeop.MAX_AGE_S - 5).state, "sent")  # unknown: kept
         late = at(treeop.MAX_AGE_S + 5)
         self.assertEqual(late.state, "failed")
-        self.assertTrue(late.reason.startswith(treeop.LOST))
+        self.assertTrue(late.reason.startswith(treeop.LOST_UNSURE))
+        self.assertNotIn("已結束", late.reason)  # it does not know that
+
+    def test_a_helper_ps_shows_alive_keeps_its_record_however_old_and_a_second_stop_stays_refused(self):
+        d = self.make_op()
+        treeop._set_helper(self.cfg, d.id, 4242, "2026-12-13T12:00:00")
+        alive = FakeRunner().on(["ps", "-o", "lstart="], cp(out="Sun Dec 13 12:00:00 2026\n"))
+        with mock.patch.object(treeop, "RECHECK_S", 0):
+            got = send.advance(self.cfg, alive, d.id, sleep=lambda s: None, status_fn=lambda c, r, snapshot_fn=None: [],
+                               now=NOW + timedelta(seconds=treeop.MAX_AGE_S * 3))
+        self.assertEqual(got.state, "sent")
+        with self.assertRaises(treeop.Conflict):
+            treeop.create(self.cfg, self.lead, self.w1, "stop", NOW + timedelta(seconds=treeop.MAX_AGE_S * 3))
+
+    def test_a_record_failed_by_the_age_limit_becomes_done_when_the_helper_finishes(self):
+        import os
+        d = self.make_op()
+        treeop._set_helper(self.cfg, d.id, os.getpid(), "start")
+        self.commit(d.id)
+        unsure = FakeRunner().on(["ps", "-o", "lstart="], cp(rc=2, err="ps: boom"))
+        with mock.patch.object(treeop, "RECHECK_S", 0):
+            late = send.advance(self.cfg, unsure, d.id, sleep=lambda s: None, status_fn=lambda c, r, snapshot_fn=None: [],
+                                now=NOW + timedelta(seconds=treeop.MAX_AGE_S + 5))
+        self.assertEqual(late.state, "failed")
+        with dispatch.transaction(self.cfg.state_dir, ids=[d.id]) as items:
+            next(x for x in items if x.id == d.id).notified = True
+        treeop._done(self.cfg, d.id, NOW + timedelta(seconds=treeop.MAX_AGE_S + 60), "已停止 w1")
+        got = next(x for x in dispatch.load(self.cfg.state_dir) if x.id == d.id)
+        self.assertEqual((got.state, got.reply, got.notified), ("done", "已停止 w1", False))
 
     def test_ps_is_asked_with_a_timeout_and_a_timeout_is_unknown(self):
         calls = []

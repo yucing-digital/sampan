@@ -96,18 +96,29 @@ def spawn_helper(cfg, run, did, *, popen=subprocess.Popen):
     return proc.pid
 
 
-def helper_alive(run, helper):
-    """Whether the process the record names is still that process (a reused pid has another start time)."""
+def helper_state(run, helper):
+    """"alive" (ps shows the process the record names: a reused pid has another start time), "gone", or "unknown" (ps
+    itself failed or timed out: that says nothing about the helper)."""
     if not isinstance(helper, dict) or not isinstance(helper.get("pid"), int):
-        return False
+        return "gone"
     kind, start = procs.start_state(helper["pid"], run)
     if kind == "unknown":
-        return True  # ps failed this once: that is not evidence the helper ended (a stop was failed 1 s in, 12/19)
-    return kind == "ok" and (helper.get("start") is None or start == helper.get("start"))
+        return "unknown"
+    return "alive" if kind == "ok" and (helper.get("start") is None or start == helper.get("start")) else "gone"
+
+
+def helper_alive(run, helper):
+    """Whether the record's helper may still be running: "unknown" counts as yes (ps failed this once: that is not evidence
+    the helper ended; a stop was failed 1 s in, 12/19)."""
+    return helper_state(run, helper) != "gone"
 
 
 LOST = "helper 已結束，結果不明"
-MAX_AGE_S = 60 + 90 + 600  # START_S + limits.STOP_WAIT_S + _Heartbeat.MAX_S: a record older than this is lost whatever ps says
+LOST_UNSURE = "helper 狀態不明"  # the age limit's own reason; _done treats it like LOST
+# Only for a helper ps cannot be read for ("unknown"), and only the usual case, not a guarantee: START_S + limits.STOP_WAIT_S +
+# _Heartbeat.MAX_S, while the save a stop starts with has no time limit and the heartbeat counts from the commit. A helper ps
+# shows alive keeps its record `sent` however old it is (a second stop of the same pane must stay refused).
+MAX_AGE_S = 60 + 90 + 600
 RECHECKS = 2  # a helper that looks gone is looked at this many more times before the record fails
 RECHECK_S = 0.3
 
@@ -119,8 +130,9 @@ def advance_op(cfg, run, d, now, finish, *, sleep=time.sleep):
     helper = d.extra.get(HELPER)
     if helper:
         made = clock.parse_iso(d.created)
-        if made is not None and (now - made).total_seconds() > MAX_AGE_S:  # "cannot tell" has no end of its own: this is it
-            finish(d, "failed", now, f"{LOST}（超過 {MAX_AGE_S} 秒還沒有結果；sampan status 看那個 session 現在的狀態）")
+        if (made is not None and (now - made).total_seconds() > MAX_AGE_S
+                and helper_state(run, helper) == "unknown"):  # "cannot tell" has no end of its own: this is it
+            finish(d, "failed", now, f"{LOST_UNSURE}（超過 {MAX_AGE_S} 秒還判斷不出 helper 的狀態；sampan status 看那個 session 現在的狀態）")
             return
         gone = not helper_alive(run, helper)
         for _ in range(RECHECKS if gone else 0):
@@ -189,7 +201,7 @@ def _done(cfg, did, now, reply):
             return
         # a watcher may have failed the record as "helper ended" while this very helper was still working: what the helper
         # saw is the truth, so its own success replaces that (only that reason, and only for the helper named on the record)
-        wrongly_lost = (d.state == "failed" and (d.reason or "").startswith(LOST)
+        wrongly_lost = (d.state == "failed" and (d.reason or "").startswith((LOST, LOST_UNSURE))
                         and (d.extra.get(HELPER) or {}).get("pid") == os.getpid()
                         and d.extra.get(STATE) == "committed")
         if d.state == "sent" or wrongly_lost:
