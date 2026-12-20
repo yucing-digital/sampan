@@ -137,10 +137,10 @@ def _reconnected(screen, alias):
 def _reconnect_confirmed(screen, info, alias, pre=None):
     """The reconnect after `/remote-control <alias>`: the screen shows it (`_reconnected`), or the session file does: the
     bridge is connected, the name is the alias, and the file changed since before the alias was typed (`pre`: another
-    bridge or a later write; a file that already said so before is no proof). The file is what 2.1.352 needs when the
+    bridge or the name set again; an unrelated write to the file, which moves `updatedAt`, proves nothing, and neither does a file that already said so before). The file is what 2.1.352 needs when the
     echo differs."""
     if (info is not None and pre is not None and info.bridge != "" and info.name == alias
-            and (info.bridge != pre.bridge or info.updated_at > pre.updated_at)):
+            and (info.bridge != pre.bridge or info.name_since != pre.name_since)):
         return True
     return _reconnected(screen, alias)
 

@@ -285,14 +285,23 @@ class RcResetTest(unittest.TestCase):
             return SessionInfo("" if len(looks) == 1 else "session_X", ALIAS, 1, 2)
         self.assertEqual(rc_rename(tmux, "%1", ALIAS, sleep=self.sleep, wait=2, peek=peek), "重新連線沒確認")
 
-    def test_session_file_written_since_before_typing_confirms_with_the_same_bridge(self):
+    def test_name_set_again_since_before_typing_confirms_with_the_same_bridge(self):
         tmux = FakeTmux(ACTIVE, [MENU_CONTINUE, MENU_QR, MENU_DISCONNECT, DISCONNECTED, DISCONNECTED])
         looks = []
         def peek():  # bridge down at first; the same bridge when typing; written again once the alias is typed
             looks.append(1)
             typed = any(k[0] == f"/remote-control {ALIAS}" for k in tmux.sent)
-            return SessionInfo("" if len(looks) == 1 else "session_X", ALIAS, 1, 3 if typed else 2)
+            return SessionInfo("" if len(looks) == 1 else "session_X", ALIAS, 7 if typed else 1, 3 if typed else 2)
         self.assertIsNone(rc_rename(tmux, "%1", ALIAS, sleep=self.sleep, peek=peek))
+
+    def test_an_unrelated_write_to_the_file_is_not_a_reconnect(self):
+        tmux = FakeTmux(ACTIVE, [MENU_CONTINUE, MENU_QR, MENU_DISCONNECT, DISCONNECTED, DISCONNECTED])
+        looks = []
+        def peek():  # the same bridge and name as before the typing; only updatedAt moved (a status write)
+            looks.append(1)
+            typed = any(k[0] == f"/remote-control {ALIAS}" for k in tmux.sent)
+            return SessionInfo("" if len(looks) == 1 else "session_X", ALIAS, 1, 3 if typed else 2)
+        self.assertEqual(rc_rename(tmux, "%1", ALIAS, sleep=self.sleep, wait=2, peek=peek), "重新連線沒確認")
 
     def test_a_peek_that_returns_none_at_typing_falls_back_to_the_reading_before(self):
         tmux = FakeTmux(ACTIVE, [MENU_CONTINUE, MENU_QR, MENU_DISCONNECT, DISCONNECTED, DISCONNECTED])
