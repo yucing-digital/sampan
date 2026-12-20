@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
-- **`sampan web`, a read-only local web page (0.40 W1)**: overview, one session (the last screen hidden until asked for, never given for another owner's session), dispatches, settings and diagnostics, plus whether each session's `sampan mcp serve` started before the installed package (from the process table, not the heartbeats). Listens on `127.0.0.1` only, prints one single-use address (a second use ends the service), every method but `GET` is 405, and it writes nothing (`webview.py` reads through a runner that refuses every command that is not a read). A person's command (`person.PERSON`); it does not run `migrate` or the upgrade notice. See `docs/en/web.md`. `webui/` holds the mock-up the page grew from (copied from the `webui-mock` branch) and `webui/API-GAPS-0.40.md`.
+- **`sampan web`, a read-only local web page (0.40 W1)**: overview, one session (the last screen hidden until asked for, never given for another owner's session), dispatches, settings and diagnostics, plus whether each session's `sampan mcp serve` started before the installed package (from the process table, not the heartbeats). Listens on `127.0.0.1` only, prints one single-use address (a second use ends the service), every method but `GET` is 405, and it writes nothing (`webview.py` reads through a runner that refuses every command that is not a read). A person's command (`person.PERSON`); it does not run `migrate` or the upgrade notice. See `docs/en/web.md`.
 - `doctor.run_checks(offline=True)` asks no network and writes no cache; `doctor.as_json` and `doctor.render_lines` are the two readings of the checks list.
 
 ## [0.39.5] - 2026-12-20
