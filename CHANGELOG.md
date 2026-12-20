@@ -5,6 +5,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **A `stop_child` record is judged without sleeping inside the dispatches lock**: the watcher used to look at a helper that seemed gone three times 0.3 s apart while holding the lock. It now looks once per round and fails the record after the same bad sight (helper gone, or past `MAX_AGE_S` and unreadable) in three rounds in a row; the count is kept in the record.
+
 ## [0.39.2] - 2026-12-20
 
 ### Fixed

@@ -121,38 +121,42 @@ LOST_UNSURE = "helper 狀態不明"  # the age limit's own reason; _done treats 
 # _Heartbeat.MAX_S, while the save a stop starts with has no time limit and the heartbeat counts from the commit. A helper ps
 # shows alive keeps its record `sent` however old it is (a second stop of the same pane must stay refused).
 MAX_AGE_S = 60 + 90 + 600
-RECHECKS = 2  # a helper that looks gone is looked at this many more times before the record fails
-RECHECK_S = 0.3
+RECHECKS = 2  # a helper that looks gone (or, past MAX_AGE_S, unreadable) is seen this many more rounds in a row before the record fails
+LOOKS = "tree_looks"  # {"kind": "gone"|"unsure", "n": rounds in a row}: kept in the record, so no round has to sleep inside the lock
 
 
-def advance_op(cfg, run, d, now, finish, *, sleep=time.sleep):
-    """send.advance for a tree op: only ask whether the helper is alive. Never judges a reply."""
+def _count_look(d, kind):
+    """One more round that saw `kind`; the number of rounds in a row (a different sight, or none, starts again)."""
+    have = d.extra.get(LOOKS) or {}
+    n = have.get("n", 0) + 1 if have.get("kind") == kind else 1
+    d.extra = {**d.extra, LOOKS: {"kind": kind, "n": n}}
+    return n
+
+
+def _clear_looks(d):
+    if d.extra.get(LOOKS):
+        d.extra = {k: v for k, v in d.extra.items() if k != LOOKS}
+
+
+def advance_op(cfg, run, d, now, finish):
+    """send.advance for a tree op: only ask whether the helper is alive. Never judges a reply. One look per round, and the
+    record fails only after the same bad sight in RECHECKS + 1 rounds in a row (this runs under the dispatches lock: no sleeping)."""
     if d.state != "sent" or not is_tree_op(d):
         return
     helper = d.extra.get(HELPER)
     if helper:
         made = clock.parse_iso(d.created)
         over = made is not None and (now - made).total_seconds() > MAX_AGE_S
-        if over:  # "cannot tell" has no end of its own: past the limit, a helper ps keeps failing for is lost
-            state = helper_state(run, helper)
-            for _ in range(RECHECKS if state == "unknown" else 0):
-                sleep(RECHECK_S)  # one failed ps must not fail a helper that may be running (a second stop would follow)
-                state = helper_state(run, helper)
-                if state != "unknown":
-                    break
-            if state == "unknown":
+        state = helper_state(run, helper)
+        kind = "gone" if state == "gone" else ("unsure" if state == "unknown" and over else None)  # "cannot tell" has no end of its own: past the limit it is one
+        if kind is None:
+            _clear_looks(d)
+            return
+        if _count_look(d, kind) > RECHECKS:
+            if kind == "gone":
+                finish(d, "failed", now, f"{LOST}（sampan status 看那個 session 現在的狀態）")
+            else:
                 finish(d, "failed", now, f"{LOST_UNSURE}（超過 {MAX_AGE_S} 秒還判斷不出 helper 的狀態；sampan status 看那個 session 現在的狀態）")
-                return
-            gone = state == "gone"  # one look, no second ps for the same round
-        else:
-            gone = not helper_alive(run, helper)
-        for _ in range(RECHECKS if gone else 0):
-            sleep(RECHECK_S)  # one look is not enough to fail a stop that may be running
-            gone = not helper_alive(run, helper)
-            if not gone:
-                break
-        if gone:
-            finish(d, "failed", now, f"{LOST}（sampan status 看那個 session 現在的狀態）")
         return
     made = clock.parse_iso(d.created)
     if made is not None and (now - made).total_seconds() > GRACE_S:

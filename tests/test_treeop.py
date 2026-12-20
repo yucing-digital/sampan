@@ -47,10 +47,18 @@ class RecordTest(GateBase):
         d.extra[treeop.STATE] = "committed"
         self.assertIn("不能取消", send.cancel_refusal(d))
 
-    def advance(self, did, now, helper_alive=True):
-        with mock.patch.object(treeop, "helper_alive", lambda run, h: helper_alive), mock.patch.object(treeop, "RECHECK_S", 0):
-            return send.advance(self.cfg, FakeRunner(strict=True), did, sleep=lambda s: None, status_fn=lambda c, r, snapshot_fn=None: [],
-                                now=now)
+    def advance(self, did, now, helper_alive=True, rounds=None):
+        """Watcher rounds with helper_state patched (one look per round); a gone helper needs RECHECKS + 1 rounds in a row."""
+        state = "alive" if helper_alive else "gone"
+        n = rounds if rounds is not None else (1 if helper_alive else treeop.RECHECKS + 1)
+        with mock.patch.object(treeop, "helper_state", lambda run, h: state):
+            return self.rounds(FakeRunner(strict=True), did, now, n)
+
+    def rounds(self, run, did, now, n):
+        got = None
+        for _ in range(n):
+            got = send.advance(self.cfg, run, did, sleep=lambda s: None, status_fn=lambda c, r, snapshot_fn=None: [], now=now)
+        return got
 
     def test_a_record_without_a_helper_is_given_a_grace_period(self):
         d = self.make_op()
@@ -81,14 +89,19 @@ class RecordTest(GateBase):
             self.assertTrue(treeop.helper_alive(FakeRunner().on(["ps", "-o", "lstart="], bad), h))
         self.assertFalse(treeop.helper_alive(FakeRunner().on(["ps", "-o", "lstart="], cp(rc=1)), h))  # "no such pid"
 
-    def test_a_helper_that_looks_gone_once_is_looked_at_again_before_the_record_fails(self):
+    def test_a_helper_that_looks_gone_for_fewer_rounds_than_needed_keeps_its_record(self):
         d = self.make_op()
         treeop._set_helper(self.cfg, d.id, 4242, "start")
-        looks = iter([False, True])
-        with mock.patch.object(treeop, "helper_alive", lambda run, h: next(looks)), mock.patch.object(treeop, "RECHECK_S", 0):
-            kept = send.advance(self.cfg, FakeRunner(strict=True), d.id, sleep=lambda s: None,
-                                status_fn=lambda c, r, snapshot_fn=None: [], now=NOW + timedelta(minutes=5))
-        self.assertEqual(kept.state, "sent")
+        self.assertEqual(self.advance(d.id, NOW + timedelta(minutes=5), helper_alive=False, rounds=treeop.RECHECKS).state, "sent")
+        self.assertEqual(self.advance(d.id, NOW + timedelta(minutes=5), helper_alive=True).state, "sent")  # seen alive: starts again
+        self.assertEqual(self.advance(d.id, NOW + timedelta(minutes=5), helper_alive=False, rounds=treeop.RECHECKS).state, "sent")
+        self.assertEqual(self.advance(d.id, NOW + timedelta(minutes=5), helper_alive=False, rounds=1).state, "failed")
+
+    def test_advance_op_never_sleeps(self):
+        d = self.make_op()
+        treeop._set_helper(self.cfg, d.id, 4242, "start")
+        with mock.patch("time.sleep", side_effect=AssertionError("slept inside the lock")):
+            self.advance(d.id, NOW + timedelta(minutes=5), helper_alive=False)
 
     def test_the_helper_s_own_success_replaces_a_wrongly_failed_record(self):
         import os
@@ -121,12 +134,10 @@ class RecordTest(GateBase):
         d = self.make_op()
         treeop._set_helper(self.cfg, d.id, 4242, "start")
         unsure = FakeRunner().on(["ps", "-o", "lstart="], cp(rc=2, err="ps: boom"))
-        def at(secs):
-            with mock.patch.object(treeop, "RECHECK_S", 0):
-                return send.advance(self.cfg, unsure, d.id, sleep=lambda s: None,
-                                    status_fn=lambda c, r, snapshot_fn=None: [], now=NOW + timedelta(seconds=secs))
-        self.assertEqual(at(treeop.MAX_AGE_S - 5).state, "sent")  # unknown: kept
-        late = at(treeop.MAX_AGE_S + 5)
+        n = treeop.RECHECKS + 1
+        self.assertEqual(self.rounds(unsure, d.id, NOW + timedelta(seconds=treeop.MAX_AGE_S - 5), n + 2).state, "sent")  # unknown: kept
+        self.assertEqual(self.rounds(unsure, d.id, NOW + timedelta(seconds=treeop.MAX_AGE_S + 5), n - 1).state, "sent")
+        late = self.rounds(unsure, d.id, NOW + timedelta(seconds=treeop.MAX_AGE_S + 5), 1)
         self.assertEqual(late.state, "failed")
         self.assertTrue(late.reason.startswith(treeop.LOST_UNSURE))
         self.assertNotIn("已結束", late.reason)  # it does not know that
@@ -135,9 +146,7 @@ class RecordTest(GateBase):
         d = self.make_op()
         treeop._set_helper(self.cfg, d.id, 4242, "2026-12-13T12:00:00")
         alive = FakeRunner().on(["ps", "-o", "lstart="], cp(out="Sun Dec 13 12:00:00 2026\n"))
-        with mock.patch.object(treeop, "RECHECK_S", 0):
-            got = send.advance(self.cfg, alive, d.id, sleep=lambda s: None, status_fn=lambda c, r, snapshot_fn=None: [],
-                               now=NOW + timedelta(seconds=treeop.MAX_AGE_S * 3))
+        got = self.rounds(alive, d.id, NOW + timedelta(seconds=treeop.MAX_AGE_S * 3), 5)
         self.assertEqual(got.state, "sent")
         with self.assertRaises(treeop.Conflict):
             treeop.create(self.cfg, self.lead, self.w1, "stop", NOW + timedelta(seconds=treeop.MAX_AGE_S * 3))
@@ -145,16 +154,10 @@ class RecordTest(GateBase):
     def test_past_the_age_limit_one_failed_ps_does_not_fail_a_live_helper(self):
         d = self.make_op()
         treeop._set_helper(self.cfg, d.id, 4242, "2026-12-13T12:00:00")
-        replies = iter([cp(rc=2, err="ps: boom"), cp(out="Sun Dec 13 12:00:00 2026\n")])
-        calls = []
-        def run(args, **kw):
-            calls.append(args)
-            return next(replies)
-        with mock.patch.object(treeop, "RECHECK_S", 0):
-            got = send.advance(self.cfg, run, d.id, sleep=lambda s: None, status_fn=lambda c, r, snapshot_fn=None: [],
-                               now=NOW + timedelta(seconds=treeop.MAX_AGE_S + 5))
-        self.assertEqual(got.state, "sent")
-        self.assertEqual(len(calls), 2)  # one look per try, not two ps per round
+        replies = iter([cp(rc=2, err="ps: boom")] * 2 + [cp(out="Sun Dec 13 12:00:00 2026\n")] + [cp(rc=2, err="ps: boom")] * 2)
+        run = lambda args, **kw: next(replies)  # noqa: E731
+        got = self.rounds(run, d.id, NOW + timedelta(seconds=treeop.MAX_AGE_S + 5), 5)
+        self.assertEqual(got.state, "sent")  # two bad looks, one good one (starts again), two bad looks: not three in a row
 
     def test_a_reused_pid_with_no_recorded_start_is_unknown_and_fails_past_the_age_limit(self):
         d = self.make_op()
@@ -162,11 +165,8 @@ class RecordTest(GateBase):
         reused = FakeRunner().on(["ps", "-o", "lstart="], cp(out="Mon Dec 14 09:00:00 2026\n"))
         self.assertEqual(treeop.helper_state(reused, {"pid": 4242, "start": None}), "unknown")
         self.assertTrue(treeop.helper_alive(reused, {"pid": 4242, "start": None}))
-        with mock.patch.object(treeop, "RECHECK_S", 0):
-            young = send.advance(self.cfg, reused, d.id, sleep=lambda s: None, status_fn=lambda c, r, snapshot_fn=None: [],
-                                 now=NOW + timedelta(seconds=treeop.MAX_AGE_S - 5))
-            late = send.advance(self.cfg, reused, d.id, sleep=lambda s: None, status_fn=lambda c, r, snapshot_fn=None: [],
-                                now=NOW + timedelta(seconds=treeop.MAX_AGE_S + 5))
+        young = self.rounds(reused, d.id, NOW + timedelta(seconds=treeop.MAX_AGE_S - 5), 5)
+        late = self.rounds(reused, d.id, NOW + timedelta(seconds=treeop.MAX_AGE_S + 5), treeop.RECHECKS + 1)
         self.assertEqual((young.state, late.state), ("sent", "failed"))
 
     def test_a_record_failed_by_the_age_limit_becomes_done_when_the_helper_finishes(self):
@@ -175,9 +175,7 @@ class RecordTest(GateBase):
         treeop._set_helper(self.cfg, d.id, os.getpid(), "start")
         self.commit(d.id)
         unsure = FakeRunner().on(["ps", "-o", "lstart="], cp(rc=2, err="ps: boom"))
-        with mock.patch.object(treeop, "RECHECK_S", 0):
-            late = send.advance(self.cfg, unsure, d.id, sleep=lambda s: None, status_fn=lambda c, r, snapshot_fn=None: [],
-                                now=NOW + timedelta(seconds=treeop.MAX_AGE_S + 5))
+        late = self.rounds(unsure, d.id, NOW + timedelta(seconds=treeop.MAX_AGE_S + 5), treeop.RECHECKS + 1)
         self.assertEqual(late.state, "failed")
         with dispatch.transaction(self.cfg.state_dir, ids=[d.id]) as items:
             next(x for x in items if x.id == d.id).notified = True
