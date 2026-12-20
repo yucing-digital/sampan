@@ -151,7 +151,7 @@ def plan_for(conn, target_row, now, line, *, start_of, alive=os.kill):
     last = latest_ring(conn, target)
     if last is not None and last["result"] == NO_ANSWER and {x.id for x in line} & set(_ids(last)):
         return _plan("paste", REASON_NO_ANSWER)
-    if not target_row.id or heartbeat.valid(conn, session_id=target_row.id, conversation=target_row.sid, now=now,
+    if not target_row.id or heartbeat.valid(conn, session_id=target_row.id, now=now,
                                             alive=alive, start_of=start_of) is None:
         return _plan("paste", REASON_NO_MCP)
     if ringing(conn, target) is not None:
@@ -162,7 +162,7 @@ def plan_for(conn, target_row, now, line, *, start_of, alive=os.kill):
 def _plan_channel(conn, target_row, now, message, *, start_of, alive):
     """"ring" or "wait", never "paste"."""
     if target_row.agent != "claude" or not target_row.id or heartbeat.valid(
-            conn, session_id=target_row.id, conversation=target_row.sid, now=now, alive=alive, start_of=start_of,
+            conn, session_id=target_row.id, now=now, alive=alive, start_of=start_of,
             channel=True) is None:
         return _plan("wait", REASON_CHANNEL_NO_MCP)
     if deliveries.active_delivery(conn, target_row.id) is not None or ringing(conn, target_row.id) is not None:
@@ -176,7 +176,7 @@ def _plan_channel(conn, target_row, now, message, *, start_of, alive):
 def _plan_local(conn, target_row, now, message, *, start_of, alive):
     """_plan_channel for a message through a local channel: its heartbeat must know the local rules; "ring" or "wait"."""
     if target_row.agent != "claude" or not target_row.id or heartbeat.valid(
-            conn, session_id=target_row.id, conversation=target_row.sid, now=now, alive=alive, start_of=start_of,
+            conn, session_id=target_row.id, now=now, alive=alive, start_of=start_of,
             local=True) is None:
         return _plan("wait", REASON_LOCAL_NO_MCP)
     if deliveries.active_delivery(conn, target_row.id) is not None or ringing(conn, target_row.id) is not None:

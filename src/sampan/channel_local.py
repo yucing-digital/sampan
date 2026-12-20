@@ -174,13 +174,12 @@ def verdict(cfg, run, d, row, now, *, store=None, conn=None, permission=None, ro
         if why:
             return _wait("permission-mode", why)
         if conn is not None:
-            ends = [(d.to_id, row.sid, row)] + ([] if delivering else [(d.from_id, None, None)])
-            for sid, conversation, srow in ends:
-                if conversation is None:
+            ends = [(d.to_id, row)] + ([] if delivering else [(d.from_id, None)])
+            for sid, srow in ends:
+                if srow is None:
                     srow = rows.get(sid) if isinstance(rows, dict) else next((x for x in (rows or ()) if x.id == sid), None)
-                    conversation = srow.sid if srow is not None else ""
                 start_of = (lambda pid: procs.start_time(pid, run)) if run is not None else procs.start_time
-                beat = heartbeat.valid(conn, session_id=sid, conversation=conversation, now=now, local=True, start_of=start_of)
+                beat = heartbeat.valid(conn, session_id=sid, now=now, local=True, start_of=start_of)
                 if beat is None:  # whose server is missing: the sender's own is not "the other's"
                     return _wait("not-running", REASON_SENDER_NO_MCP if sid == d.from_id and not delivering
                                  else REASON_LOCAL_NO_MCP)

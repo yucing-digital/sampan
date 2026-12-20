@@ -96,17 +96,20 @@ def _pid_alive(alive, pid):
     return True
 
 
-def valid(conn, *, session_id, conversation, now, alive=os.kill, start_of=procs.start_time, channel=False, local=False):
+def valid(conn, *, session_id, now, alive=os.kill, start_of=procs.start_time, channel=False, local=False):
     """The newest heartbeat of session_id that is fresh (within HEARTBEAT_S), whose process is alive with the recorded
-    start time, that serves `conversation` (what the registry sees now) and comes from sampan 0.17 or later; else None. channel: only one that knows the channel rules; local: only one that knows the local channel rules."""
+    start time, and that comes from sampan 0.17 or later; else None. channel: only one that knows the channel rules; local:
+    only one that knows the local channel rules.
+    The conversation the heartbeat records is NOT compared (0.39.5): the server keeps running across /clear and /resume, and
+    a sender finds the target by session id and process, never by conversation. Who a local-channel member is stays decided
+    by the status row's conversation (channel_local._identity_problem), not by this row."""
     try:
         rows = conn.execute("SELECT * FROM inboxes WHERE session_id = ? ORDER BY at DESC", (session_id,)).fetchall()
     except sqlite3.Error:
         return None
     for row in rows:
         v = row["version"] or ""
-        if row["conversation"] != conversation or not (
-                (LOCAL_MARK in v if local else CHANNEL_MARK in v) if (channel or local) else _version_ok(v)):
+        if not ((LOCAL_MARK in v if local else CHANNEL_MARK in v) if (channel or local) else _version_ok(v)):
             continue
         if _live(row, now, alive, start_of) and row["started"]:
             return row

@@ -31,11 +31,11 @@ class HeartbeatBase(unittest.TestCase):
         args.update(kw)
         return heartbeat.beat(self.conn, **args)
 
-    def valid(self, now=NOW, conversation="c1", start=START, alive_pids=(4242,)):
+    def valid(self, now=NOW, start=START, alive_pids=(4242,)):
         def alive(pid, sig):
             if pid not in alive_pids:
                 raise ProcessLookupError
-        return heartbeat.valid(self.conn, session_id="S1", conversation=conversation, now=now, alive=alive,
+        return heartbeat.valid(self.conn, session_id="S1", now=now, alive=alive,
                                start_of=lambda pid: start)
 
 
@@ -51,9 +51,12 @@ class ValidityTest(HeartbeatBase):
         self.assertIsNone(self.valid(start="2026-11-12T10:00:00"))
         self.assertIsNone(self.valid(start=None))
 
-    def test_other_conversation_is_invalid(self):
-        self.beat()
-        self.assertIsNone(self.valid(conversation="c2"))
+    def test_the_conversation_is_not_compared(self):
+        # 0.39.5: after /clear the server runs on and the registry's conversation moves; the row still counts
+        self.beat(conversation="c1")
+        self.assertEqual(self.valid()["conversation"], "c1")
+        self.assertEqual(heartbeat.valid(self.conn, session_id="S1", now=NOW, alive=lambda p, s: None,
+                                         start_of=lambda p: START)["nonce"], "n1")
 
     def test_version_0_16_is_invalid(self):
         self.beat(version="0.16.3")
@@ -134,7 +137,7 @@ class BootMarkReadersTest(HeartbeatBase):
                 self.beat(version=v)
                 self.assertEqual(self.valid()["nonce"], "n1")
                 for kw in ({"channel": True}, {"local": True}):
-                    self.assertIsNotNone(heartbeat.valid(self.conn, session_id="S1", conversation="c1", now=NOW,
+                    self.assertIsNotNone(heartbeat.valid(self.conn, session_id="S1", now=NOW,
                                                          alive=lambda p, s: None, start_of=lambda p: START, **kw))
 
 

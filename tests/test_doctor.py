@@ -779,34 +779,41 @@ class TmuxConfDoctorTest(unittest.TestCase):
 
 
 class DispatchStoreDoctorTest(DoctorTest):
+    """0.39.5: the check looks for a live `sampan mcp serve` under each running Claude session's pane, in the process table
+    and tmux, not in the heartbeats (no 120 seconds window, no conversation to match)."""
     def rows(self, *rows):
         return lambda cfg, run, snapshot_fn=None: list(rows)
 
-    def seed(self, session_id, conversation, at):
+    def init_db(self):
         from sampan import store
-        conn = store.connect(self.cfg.state_dir, create=True)
-        conn.execute("INSERT INTO inboxes (session_id, nonce, agent, conversation, pid, started, version, at) "
-                     "VALUES (?, ?, 'claude', ?, 1, 'S', '0.17.0', ?)", (session_id, "n" + session_id, conversation, at))
-        conn.commit()
-        conn.close()
+        store.connect(self.cfg.state_dir, create=True).close()
 
-    def test_doctor_reports_mnt_and_stale_heartbeats(self):
+    def world(self, panes, procs):
+        """panes: [(session, pane_pid)]; procs: [(pid, ppid, comm, args)]"""
+        self.r.on(["tmux", "-u", "list-panes"], cp(out="".join(pane_line(s, f"%{i}", pid, "claude", "/c") + "\n"
+                                                              for i, (s, pid) in enumerate(panes))))
+        self.r.on(["ps", "-A"], cp(out="\n".join(ps_line(*p) for p in procs) + "\n"))
+
+    SERVE = "/u/.local/share/uv/tools/sampan/bin/python3 /u/.local/bin/sampan mcp serve"
+
+    def test_doctor_reports_mnt_and_sessions_without_a_server(self):
         from sampan.status import State
         from tests.helpers import status_row
         fresh = status_row("alpha-dev", sid="s1", id="id1")
-        stale = status_row("beta-dev", sid="s2", id="id2")
+        lone = status_row("beta-dev", sid="s2", id="id2")
         stopped = status_row("gamma-dev", state=State.STOPPED, sid="s3", id="id3")
         codex = status_row("delta-dev", agent="codex", profile="codex", sid="s4", id="id4")
-        self.seed("id1", "s1", NOW.isoformat(timespec="seconds"))
-        self.seed("id2", "s-old", NOW.isoformat(timespec="seconds"))  # a heartbeat for another conversation
-        checks = self.checks(rows_fn=self.rows(fresh, stale, stopped, codex), alive=lambda pid, sig: None,
-                             start_of=lambda pid: "S")
-        stale_checks = [c for c in checks if "心跳" in c.title]
-        self.assertEqual(len(stale_checks), 1)
-        self.assertEqual(stale_checks[0].level, "warn")
-        self.assertIn("beta-dev", stale_checks[0].title)
+        self.init_db()
+        self.world([("alpha-dev", 100), ("beta-dev", 200)],
+                   [(100, 1, "zsh", "-zsh"), (101, 100, "claude", "claude --name a"), (102, 101, "python3", self.SERVE),
+                    (200, 1, "zsh", "-zsh"), (201, 200, "claude", "claude --name b")])
+        checks = self.checks(rows_fn=self.rows(fresh, lone, stopped, codex), start_of=lambda pid: "S")
+        found = [c for c in checks if "sampan MCP" in c.title]
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0].level, "warn")
+        self.assertIn("beta-dev", found[0].title)
         for name in ("alpha-dev", "gamma-dev", "delta-dev"):
-            self.assertNotIn(name, stale_checks[0].title)
+            self.assertNotIn(name, found[0].title)
         self.assertFalse([c for c in checks if "/mnt" in c.title])
         problem = "state 在 /mnt 底下（測試）"
         with mock.patch("sampan.store.mnt_problem", return_value=problem):
@@ -814,15 +821,62 @@ class DispatchStoreDoctorTest(DoctorTest):
         mnt = [c for c in checks if c.title == problem]
         self.assertEqual([c.level for c in mnt], ["fail"])
 
-    def test_no_stale_line_without_a_db(self):
+    def test_a_server_under_the_pane_is_enough_whatever_the_heartbeats_say(self):
+        from tests.helpers import status_row
+        self.init_db()  # no heartbeat rows at all, and the registry's conversation is not any server's
+        self.world([("alpha-dev", 100)], [(100, 1, "zsh", "-zsh"), (101, 100, "claude", "claude --name a"),
+                                           (102, 101, "python3", self.SERVE)])
+        checks = self.checks(rows_fn=self.rows(status_row("alpha-dev", sid="changed-by-clear", id="id1")),
+                             start_of=lambda pid: "S")
+        self.assertEqual([(c.level, c.title) for c in checks if "sampan MCP" in c.title],
+                         [("ok", "執行中的 Claude session 都有 sampan MCP 行程")])
+
+    def test_a_server_of_another_session_or_a_zombie_does_not_count(self):
+        from tests.helpers import status_row
+        self.init_db()
+        self.world([("alpha-dev", 100), ("beta-dev", 200)],
+                   [(100, 1, "zsh", "-zsh"), (101, 100, "claude", "claude --name a"), (102, 101, "python3", self.SERVE),
+                    (200, 1, "zsh", "-zsh"), (201, 200, "claude", "claude --name b")])
+        self.r.on(["ps", "-A"], cp(out="\n".join([
+            ps_line(100, 1, "zsh", "-zsh"), ps_line(101, 100, "claude", "claude --name a"),
+            ps_line(102, 101, "python3", self.SERVE), ps_line(200, 1, "zsh", "-zsh"),
+            ps_line(201, 200, "claude", "claude --name b"),
+            ps_line(202, 201, "python3", self.SERVE, stat="Z")]) + "\n"))
+        checks = self.checks(rows_fn=self.rows(status_row("alpha-dev", id="id1"), status_row("beta-dev", id="id2")),
+                             start_of=lambda pid: "S")
+        found = [c for c in checks if "sampan MCP" in c.title]
+        self.assertEqual([c.level for c in found], ["warn"])
+        self.assertIn("beta-dev", found[0].title)
+        self.assertNotIn("alpha-dev", found[0].title)
+
+    def test_an_unreadable_start_time_is_unknown_not_missing(self):
+        from tests.helpers import status_row
+        self.init_db()
+        self.world([("alpha-dev", 100)], [(100, 1, "zsh", "-zsh"), (101, 100, "claude", "claude --name a"),
+                                           (102, 101, "python3", self.SERVE)])
+        checks = self.checks(rows_fn=self.rows(status_row("alpha-dev", id="id1")), start_of=lambda pid: None)
+        found = [c for c in checks if "sampan MCP" in c.title]
+        self.assertEqual([c.level for c in found], ["info"])
+        self.assertIn("不明", found[0].title)
+        self.assertIn("alpha-dev", found[0].title)
+
+    def test_an_unreadable_process_table_or_tmux_is_unknown_not_missing(self):
+        from tests.helpers import status_row
+        self.init_db()
+        # nothing registered for ps / tmux: the runner answers with nothing
+        checks = self.checks(rows_fn=self.rows(status_row("alpha-dev", id="id1")), start_of=lambda pid: "S")
+        found = [c for c in checks if "sampan MCP" in c.title]
+        self.assertEqual([c.level for c in found], ["info"])
+
+    def test_no_line_without_a_db(self):
         from tests.helpers import status_row
         checks = self.checks(rows_fn=self.rows(status_row("alpha-dev", sid="s1", id="id1")))
-        self.assertFalse([c for c in checks if "心跳" in c.title and c.level == "warn"])
+        self.assertFalse([c for c in checks if "sampan MCP" in c.title])
 
     def test_unreadable_db_and_registry_error_are_reported(self):
         from sampan import store
         from tests.helpers import status_row
-        self.seed("id1", "s1", NOW.isoformat(timespec="seconds"))
+        self.init_db()
         (self.cfg.state_dir / store.DB_FILE).write_bytes(b"this is not a sqlite database" * 100)
         checks = self.checks(rows_fn=self.rows(status_row("alpha-dev", sid="s1", id="id1")))
         broken = [c for c in checks if "派工資料庫" in c.title]
@@ -831,12 +885,12 @@ class DispatchStoreDoctorTest(DoctorTest):
 
     def test_registry_error_is_reported(self):
         from sampan.registry import RegistryError
-        self.seed("id1", "s1", NOW.isoformat(timespec="seconds"))
+        self.init_db()
 
         def bad(cfg, run, snapshot_fn=None):
             raise RegistryError("登記表壞了")
         checks = self.checks(rows_fn=bad)
-        broken = [c for c in checks if "登記表" in c.title and "心跳" in c.title]
+        broken = [c for c in checks if "登記表" in c.title and "sampan MCP" in c.title]
         self.assertEqual([c.level for c in broken], ["warn"])
         self.assertIn("登記表壞了", broken[0].detail)
 

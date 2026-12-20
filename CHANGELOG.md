@@ -5,6 +5,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+**Upgrading**: nothing new to do; `TREE_RULES` is unchanged, so no new `sampan tree enable`. Only what is read changed: the heartbeat writer is as before, so a `sampan mcp serve` still running 0.39.4 or older needs no restart.
+
+### Changed
+- **`sampan doctor` looks for the sampan MCP process itself**: the check "running Claude sessions without a valid heartbeat" is now "running Claude sessions without a `sampan mcp serve`", read at that moment from the process table and tmux (a live server under the session's pane, with a readable start time). It no longer flaps with the 30-second beat and the 2-minute window. A session whose server's start time cannot be read (a container whose `ps` has no `lstart`), or when `ps` or tmux cannot be read at all, is listed as unknown (info), never as missing.
+- **The heartbeat's conversation id is no longer compared** (`heartbeat.valid` lost its `conversation` argument): `/clear` and `/resume` keep the same `sampan mcp serve` running, and a sender finds its target by session id and process, so a moved registry conversation no longer makes a target look as if it had no MCP (a doorbell turned into a pasted text, a channel message waiting for up to 30 seconds). Who a local-channel member is still comes from the status row's conversation (`channel_local._identity_problem`), unchanged. The heartbeat is still written every 30 seconds with `conversation`, `;channel;local` and the rest, for the readers of older processes.
+
 ## [0.39.4] - 2026-12-20
 
 **Upgrading**: nothing new to do; `TREE_RULES` is unchanged, so no new `sampan tree enable`. After an upgrade a Claude session can pick up the new `sampan mcp serve` without a restart: type `/mcp` in it, pick sampan and choose Reconnect (once per session).

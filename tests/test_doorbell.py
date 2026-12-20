@@ -286,10 +286,15 @@ class RingTest(DoorbellBase):
         self.assertEqual(self.rings(), [])
         self.assertIn(f"派工 {d.id}：{doorbell.REASON_NO_MCP}", self.log())
 
-    def test_stale_or_other_conversation_heartbeat_pastes(self):
+    def test_another_conversation_in_the_heartbeat_still_rings(self):
+        # 0.39.5: the server runs on across /clear; the conversation its heartbeat records is not compared
         d = self.submit_at(0)
         self.heartbeat(conversation="99999999-2222-3333-4444-555555555555", at=later(1))
-        self.assertEqual(self.advance(runner(), d.id, later(1)).state, "sent")
+        self.assertEqual(self.advance(runner(), d.id, later(1)).state, "queued")
+        self.assertEqual(len(self.rings()), 1)
+
+    def test_stale_heartbeat_pastes(self):
+        d = self.submit_at(0)
         e = self.submit_at(2)
         self.heartbeat(at=later(-300))
         self.transcript(SID_B, [ts.user(d.text), ts.assistant("ok")])

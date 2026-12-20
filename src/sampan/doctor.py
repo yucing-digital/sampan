@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
-from . import actionlog, codex_approval, codex_daemon, heartbeat, launchd, mcp_install, migrate, procs, store, verified
+from . import actionlog, codex_approval, codex_daemon, launchd, mcp_install, migrate, procs, store, verified
 from . import deps as deps_mod
 from . import update as update_mod
 from .claude_state import read_session_files, stale_session_files
@@ -662,9 +662,32 @@ def _lifecycle(cfg, run, rows_fn):
     return out
 
 
-def _dispatch_store(cfg, run, now, rows_fn, alive, start_of):
-    """The state dir must not be on a Windows drive (/mnt under WSL); and the registered, running Claude sessions that
-    have no valid heartbeat (their sampan MCP is not up for this conversation) are listed."""
+def mcp_serve_states(run, names, start_of):
+    """{tmux session name: "ok" | "none" | "unknown"} read now, from the process table (0.39.5; not from heartbeats): "ok" when a
+    live `sampan mcp serve` runs under that session's pane and ps gives its start time; "none" when there is none;
+    "unknown" when ps or tmux cannot be read, or the only servers found have no readable start time (a container whose ps has
+    no lstart): that says nothing about the session, so it is never "none"."""
+    table = list_procs(run)
+    panes = Tmux(run).panes()
+    if not table or panes is None:
+        return {n: "unknown" for n in names}
+    servers = [p for p in table.values() if not p.zombie and (update_mod.sampan_command(p.args) or [])[:2] == ["mcp", "serve"]]
+    out = {}
+    for name in names:
+        roots = [pane.pane_pid for pane in panes if pane.session == name]
+        mine = [p for p in servers if any(procs.is_descendant(table, p.pid, root) for root in roots)]
+        if not mine:
+            out[name] = "none"
+        else:
+            out[name] = "ok" if any(start_of(p.pid) is not None for p in mine) else "unknown"
+    return out
+
+
+def _dispatch_store(cfg, run, rows_fn, start_of):
+    """The state dir must not be on a Windows drive (/mnt under WSL); and the registered, running Claude sessions that have
+    no live `sampan mcp serve` under their pane are listed (0.39.5: looked up now in the process table, no longer from the
+    heartbeats, so a conversation change or a late beat cannot make it flap). A session whose server cannot be read at all
+    is listed as unknown (info), not as missing."""
     problem = store.mnt_problem(cfg.state_dir)
     if problem:
         return [Check("fail", problem, "派工的資料庫（dispatches.db）要在 Linux 檔案系統上；sampan 不會在這裡送派工")]
@@ -673,21 +696,25 @@ def _dispatch_store(cfg, run, now, rows_fn, alive, start_of):
     try:
         rows = [r for r in rows_fn(cfg, run) if r.state == State.RUNNING and r.agent == "claude" and r.id]
     except (RegistryError, OSError) as e:
-        return [Check("warn", "讀不到登記表，沒辦法檢查心跳", str(e))]
+        return [Check("warn", "讀不到登記表，沒辦法檢查 sampan MCP 行程", str(e))]
     try:
         conn = store.connect(cfg.state_dir)
-        conn.execute("SELECT 1 FROM inboxes LIMIT 1")
-    except (store.StoreError, sqlite3.Error, OSError) as e:
-        return [Check("fail", "派工資料庫讀不了，沒辦法檢查心跳", str(e))]
-    try:
-        stale = [r.name for r in rows
-                 if heartbeat.valid(conn, session_id=r.id, conversation=r.sid, now=now, alive=alive, start_of=start_of) is None]
-    finally:
+        conn.execute("SELECT 1 FROM messages LIMIT 1")
         conn.close()
-    if not stale:
-        return [Check("ok", "執行中的 Claude session 都有有效的心跳")]
-    return [Check("warn", "沒有有效心跳的 Claude session：" + "、".join(stale),
-                  "它們收不到門鈴，派工會改貼全文；sampan MCP 沒載入、版本低於 0.17，或換了對話都會這樣（重開那個 session 試試）")]
+    except (store.StoreError, sqlite3.Error, OSError) as e:
+        return [Check("fail", "派工資料庫讀不了，沒辦法檢查 sampan MCP 行程", str(e))]
+    states = mcp_serve_states(run, [r.name for r in rows], start_of)
+    missing = [n for n in states if states[n] == "none"]
+    unknown = [n for n in states if states[n] == "unknown"]
+    out = []
+    if missing:
+        out.append(Check("warn", "沒有 sampan MCP 行程的 Claude session：" + "、".join(missing),
+                         "它們收不到門鈴，派工會改貼全文；sampan MCP 沒載入或已結束（重開那個 session，或在裡面輸入 /mcp、選 sampan、Reconnect）"))
+    if unknown:
+        out.append(Check("info", "讀不到 sampan MCP 行程的啟動時間，無法判斷（不明，不算有問題）：" + "、".join(unknown)))
+    if not out:
+        out.append(Check("ok", "執行中的 Claude session 都有 sampan MCP 行程"))
+    return out
 
 
 def _save_log(cfg, now):
@@ -1198,7 +1225,7 @@ def run_checks(cfg, run, *, now, uid, sampan_path=None, proc_root=PROC_ROOT, whi
             + _wake(cfg)
             + _ctx(cfg)
             + _ctx_alerts(cfg, now)
-            + _dispatch_store(cfg, run, now, rows_fn, alive, start_of)
+            + _dispatch_store(cfg, run, rows_fn, start_of)
             + _transcript_retention(cfg)
             + _hub(cfg, run, now, platform, sampan_path)
             + (_launchd(cfg, run, sampan_path) + _save_log(cfg, now) if platform == "darwin" else

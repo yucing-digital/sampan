@@ -172,7 +172,7 @@ def cmd_join(cfg, run, out, ask, name, session, *, stdin_tty, resume=False, stat
         if not row.sid_live:  # only what the running agent says counts as its conversation, not the registry's older value
             return _refuse(out, f"讀不到 {found.tmux} 現場的對話 id（先在它裡面打一則訊息，再試一次）")
         with dispatch.transaction(cfg.state_dir, keep_days=cfg.keep_days) as items:
-            beat = heartbeat.valid(items.conn, session_id=row.id, conversation=row.sid, now=now, alive=alive,
+            beat = heartbeat.valid(items.conn, session_id=row.id, now=now, alive=alive,
                                    start_of=lambda pid: procs.start_time(pid, run), local=True)
         if beat is None:
             return _refuse(out, f"{found.tmux} 沒有支援本機頻道的 sampan MCP：sampan mcp install（要升到 0.34），再重開那個 session")

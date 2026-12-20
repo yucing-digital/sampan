@@ -108,7 +108,7 @@ class StoredTest(LocalBase):
     def test_the_heartbeat_mark_for_local_rules(self):
         self.heartbeat(version="0.33.0" + heartbeat.CHANNEL_MARK)
         conn = self.conn()
-        kw = dict(session_id=ID_B, conversation=SID_B, now=ts.NOW, alive=lambda *a: None, start_of=lambda pid: STARTED)
+        kw = dict(session_id=ID_B, now=ts.NOW, alive=lambda *a: None, start_of=lambda pid: STARTED)
         self.assertIsNotNone(heartbeat.valid(conn, channel=True, **kw))  # a 0.33 server: knows the hub channel rules
         self.assertIsNone(heartbeat.valid(conn, local=True, **kw))
         self.heartbeat()

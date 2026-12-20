@@ -2419,7 +2419,7 @@ def _beat_text(conn, row, now, alive, start_of):
         return "不在登記表"
     if row.agent == "codex":
         return "Codex 沒有心跳（一律貼全文）"
-    ok = heartbeat.valid(conn, session_id=row.id, conversation=row.session_id, now=now, alive=alive, start_of=start_of)
+    ok = heartbeat.valid(conn, session_id=row.id, now=now, alive=alive, start_of=start_of)
     if ok is not None:
         return f"心跳 {_ago((now - parse_iso(ok['at'])).total_seconds())}"
     last = conn.execute("SELECT at FROM inboxes WHERE session_id=? ORDER BY at DESC LIMIT 1", (row.id,)).fetchone()

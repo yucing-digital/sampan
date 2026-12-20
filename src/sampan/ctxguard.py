@@ -184,7 +184,7 @@ def _beat(cfg, row, now):
     if conn is None:
         return False
     try:
-        return heartbeat.valid(conn, session_id=row.id, conversation=row.sid, now=now, local=True,
+        return heartbeat.valid(conn, session_id=row.id, now=now, local=True,
                                start_of=lambda pid: procs.start_time(pid)) is not None
     except Exception:  # noqa: BLE001
         return False
