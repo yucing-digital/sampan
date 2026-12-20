@@ -276,6 +276,15 @@ class RcResetTest(unittest.TestCase):
         self.assertEqual(rc_rename(tmux, "%1", ALIAS, sleep=self.sleep, wait=2,
                                    peek=lambda: SessionInfo("", ALIAS, 1, 2)), "重新連線沒確認")
 
+    def test_session_file_that_already_said_connected_before_typing_does_not_confirm(self):
+        # a stale file (or one started with --name) already shows bridge + alias: that is no proof the reconnect happened
+        tmux = FakeTmux(ACTIVE, [MENU_CONTINUE, MENU_QR, MENU_DISCONNECT, DISCONNECTED, DISCONNECTED])
+        looks = []
+        def peek():  # the bridge was down when the reset began; by the time the alias is typed the file already says so
+            looks.append(1)
+            return SessionInfo("" if len(looks) == 1 else "session_X", ALIAS, 1, 2)
+        self.assertEqual(rc_rename(tmux, "%1", ALIAS, sleep=self.sleep, wait=2, peek=peek), "重新連線沒確認")
+
     def test_old_active_in_scrollback_without_menu_escapes(self):
         # resumed: the old "is active" line passes step 1 before the new bridge is up; no menu → Escape, no Enter
         tmux = FakeTmux(OLD_RESET, [OLD_RESET])

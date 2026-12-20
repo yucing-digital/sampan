@@ -195,7 +195,9 @@ TOOLS = [
     {"name": "stop_child",
      "description": "停掉你自己的下級 session（要先由人在終端機 sampan tree enable 開啟，且那個 session 是人設定或確認過的你的直屬下級、"
                     "同一個 owner、不在 never_stop、閒著、沒有未完成的派工、底下沒有在跑的、沒有人接在上面）。不會逐次問使用者；"
-                    "做的事在背景，回傳一個派工編號，用 dispatch_result 看結果、完成時會通知你。每小時有次數上限。",
+                    "做的事在背景，回傳一個派工編號，用 dispatch_result 看結果、完成時會通知你。每小時有次數上限。"
+                    "對話 context 超過 [tree] soft_ctx（預設 250000）或讀不出大小的不停（停了接不回）；"
+                    "狀態是「待看」（人還沒看過它的結果）的不停，要人在 sampan 畫面按 c 或 tmux attach 看過。",
      "inputSchema": {"type": "object", "properties": {"session": _str("要停的下級 session 的名稱或 id")}, "required": ["session"]}},
     {"name": "restore_child",
      "description": "接回你用 stop_child 停掉的下級 session（只接回你自己停的、停了之後沒有被別人動過的；對話太大、額度快滿、"

@@ -45,11 +45,14 @@ def list_procs(run):
     return procs
 
 
+PS_TIMEOUT_S = 5  # a hung ps counts as "unknown" (rc 124), not as a process that ended
+
+
 def start_state(pid, run=runner.run):
     """(kind, start): ("ok", ISO start) for a live process, ("gone", None) when ps answers that there is no such pid (exit
     status 1, nothing printed), ("unknown", None) when ps itself failed or printed something unreadable (a timeout, a
     busy machine): that says nothing about the process."""
-    r = run(["ps", "-o", "lstart=", "-p", str(pid)], env={**os.environ, "LC_ALL": "C"})
+    r = run(["ps", "-o", "lstart=", "-p", str(pid)], env={**os.environ, "LC_ALL": "C"}, timeout=PS_TIMEOUT_S)
     text = (r.stdout or "").strip()
     if r.returncode == 1 and not text:
         return "gone", None

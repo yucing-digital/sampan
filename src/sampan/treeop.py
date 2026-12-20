@@ -69,7 +69,8 @@ def _set_helper(cfg, did, pid, start):
 
 
 def helper_env(cfg):
-    keep = ("PATH", "HOME", "TMUX_TMPDIR", "TMPDIR", "LANG", "LC_ALL", "USER", "SAMPAN_CONFIG", "SAMPAN_STATE_DIR", "XDG_STATE_HOME")
+    keep = ("PATH", "HOME", "TMUX_TMPDIR", "TMPDIR", "LANG", "LC_ALL", "USER", "SAMPAN_CONFIG", "SAMPAN_STATE_DIR", "XDG_STATE_HOME",
+            "TZ")  # TZ: ps prints lstart in local time, and the helper's start is compared with what the watcher reads
     env = {k: os.environ[k] for k in keep if k in os.environ}
     env["SAMPAN_STATE_DIR"] = str(cfg.state_dir)
     return env
@@ -106,6 +107,7 @@ def helper_alive(run, helper):
 
 
 LOST = "helper 已結束，結果不明"
+MAX_AGE_S = 60 + 90 + 600  # START_S + limits.STOP_WAIT_S + _Heartbeat.MAX_S: a record older than this is lost whatever ps says
 RECHECKS = 2  # a helper that looks gone is looked at this many more times before the record fails
 RECHECK_S = 0.3
 
@@ -116,6 +118,10 @@ def advance_op(cfg, run, d, now, finish, *, sleep=time.sleep):
         return
     helper = d.extra.get(HELPER)
     if helper:
+        made = clock.parse_iso(d.created)
+        if made is not None and (now - made).total_seconds() > MAX_AGE_S:  # "cannot tell" has no end of its own: this is it
+            finish(d, "failed", now, f"{LOST}（超過 {MAX_AGE_S} 秒還沒有結果；sampan status 看那個 session 現在的狀態）")
+            return
         gone = not helper_alive(run, helper)
         for _ in range(RECHECKS if gone else 0):
             sleep(RECHECK_S)  # one look is not enough to fail a stop that may be running
@@ -184,10 +190,13 @@ def _done(cfg, did, now, reply):
         # a watcher may have failed the record as "helper ended" while this very helper was still working: what the helper
         # saw is the truth, so its own success replaces that (only that reason, and only for the helper named on the record)
         wrongly_lost = (d.state == "failed" and (d.reason or "").startswith(LOST)
-                        and (d.extra.get(HELPER) or {}).get("pid") == os.getpid())
+                        and (d.extra.get(HELPER) or {}).get("pid") == os.getpid()
+                        and d.extra.get(STATE) == "committed")
         if d.state == "sent" or wrongly_lost:
             send._finish(d, "done", now, "", reply)
             d.status = "replied"
+            if wrongly_lost:
+                d.notified = False  # the caller may already have been told "failed": tell it the truth too
 
 
 def input_is_empty(cfg, run, st):

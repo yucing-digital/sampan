@@ -94,11 +94,54 @@ class RecordTest(GateBase):
         import os
         d = self.make_op()
         treeop._set_helper(self.cfg, d.id, os.getpid(), "start")
+        self.commit(d.id)
         self.assertEqual(self.advance(d.id, NOW + timedelta(minutes=5), helper_alive=False).state, "failed")
+        with dispatch.transaction(self.cfg.state_dir, ids=[d.id]) as items:  # the caller was idle and already got the "failed" notice
+            next(x for x in items if x.id == d.id).notified = True
         treeop._done(self.cfg, d.id, NOW + timedelta(minutes=6), "已停止 w1")
         again = dispatch.load(self.cfg.state_dir)
         got = next(x for x in again if x.id == d.id)
         self.assertEqual((got.state, got.reply), ("done", "已停止 w1"))
+        self.assertFalse(got.notified)  # so the correction is told too
+
+    def commit(self, did):
+        with dispatch.transaction(self.cfg.state_dir) as items:
+            x = next(x for x in items if x.id == did)
+            x.extra = {**x.extra, treeop.STATE: "committed"}
+
+    def test_a_lost_record_the_helper_never_committed_stays_failed(self):
+        import os
+        d = self.make_op()
+        treeop._set_helper(self.cfg, d.id, os.getpid(), "start")
+        self.advance(d.id, NOW + timedelta(minutes=5), helper_alive=False)
+        treeop._done(self.cfg, d.id, NOW + timedelta(minutes=6), "x")
+        self.assertEqual(next(x for x in dispatch.load(self.cfg.state_dir) if x.id == d.id).state, "failed")
+
+    def test_a_helper_ps_cannot_tell_about_does_not_keep_the_record_for_ever(self):
+        d = self.make_op()
+        treeop._set_helper(self.cfg, d.id, 4242, "start")
+        unsure = FakeRunner().on(["ps", "-o", "lstart="], cp(rc=2, err="ps: boom"))
+        def at(secs):
+            with mock.patch.object(treeop, "RECHECK_S", 0):
+                return send.advance(self.cfg, unsure, d.id, sleep=lambda s: None,
+                                    status_fn=lambda c, r, snapshot_fn=None: [], now=NOW + timedelta(seconds=secs))
+        self.assertEqual(at(treeop.MAX_AGE_S - 5).state, "sent")  # unknown: kept
+        late = at(treeop.MAX_AGE_S + 5)
+        self.assertEqual(late.state, "failed")
+        self.assertTrue(late.reason.startswith(treeop.LOST))
+
+    def test_ps_is_asked_with_a_timeout_and_a_timeout_is_unknown(self):
+        calls = []
+        def run(args, **kw):
+            calls.append(kw.get("timeout"))
+            return cp(rc=124, err="timeout")
+        from sampan import procs
+        self.assertEqual(procs.start_state(5, run), ("unknown", None))
+        self.assertEqual(calls, [procs.PS_TIMEOUT_S])
+
+    def test_the_helper_keeps_tz_so_ps_start_times_agree(self):
+        with mock.patch.dict("os.environ", {"TZ": "Asia/Taipei"}):
+            self.assertEqual(treeop.helper_env(self.cfg).get("TZ"), "Asia/Taipei")
 
     def test_a_stop_that_did_not_complete_does_not_turn_a_lost_record_into_done(self):
         # _done runs only after the stop really finished; a helper that stopped for any other reason fails the record itself

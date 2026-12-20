@@ -133,10 +133,13 @@ def _reconnected(screen, alias):
     return False
 
 
-def _reconnect_confirmed(screen, info, alias):
+def _reconnect_confirmed(screen, info, alias, pre=None):
     """The reconnect after `/remote-control <alias>`: the screen shows it (`_reconnected`), or the session file does: the
-    bridge is connected again and the name is the alias. The file is what 2.1.352 needs when the echo differs."""
-    if info is not None and info.bridge != "" and info.name == alias:
+    bridge is connected, the name is the alias, and the file changed since before the alias was typed (`pre`: another
+    bridge or a later write; a file that already said so before is no proof). The file is what 2.1.352 needs when the
+    echo differs."""
+    if info is not None and info.bridge != "" and info.name == alias and (
+            pre is None or info.bridge != pre.bridge or info.updated_at > pre.updated_at):
         return True
     return _reconnected(screen, alias)
 
@@ -305,8 +308,10 @@ def _rc_reset(tmux, pane, alias, *, sleep, wait, bridge, peek=None):
         if state == "blocked":
             tmux.send_keys(pane, "Escape")  # a menu or dialog may be open
         return "重新連線前輸入框不是空的"
+    pre = peek() if peek is not None else None
     tmux.send_keys(pane, _tmux_literal(f"{RC_COMMAND} {alias}"), "Enter")
-    if _wait(tmux, pane, lambda s: _reconnect_confirmed(s, peek() if peek is not None else None, alias), wait, sleep) is None:
+    if _wait(tmux, pane, lambda s: _reconnect_confirmed(s, peek() if peek is not None else None, alias, pre), wait,
+             sleep) is None:
         return "重新連線沒確認"
     return None
 

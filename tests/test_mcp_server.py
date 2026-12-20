@@ -167,6 +167,8 @@ class ProtocolTest(Base):
         for t in tools.values():
             self.assertEqual(t["inputSchema"]["type"], "object")
             self.assertTrue(t["description"])
+        self.assertIn("soft_ctx", tools["stop_child"]["description"])
+        self.assertIn("待看", tools["stop_child"]["description"])
         self.assertEqual(tools["send"]["inputSchema"]["required"], ["summary", "session", "message"])
         self.assertEqual(tools["send"]["inputSchema"]["properties"]["wait"]["type"], "boolean")
         self.assertEqual(sorted(tools["new_session"]["inputSchema"]["required"]), ["cwd", "message", "name", "summary", "target"])
