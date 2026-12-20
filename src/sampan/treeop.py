@@ -456,6 +456,21 @@ def recheck_restore(cfg, run, d, now, *, world_fn=None):
         return f"讀不到狀態（{type(e).__name__}），不接回"
 
 
+def hand_back(cfg, did, why, now):
+    """A process that started before an upgrade may not launch a restore_child record (its rules are the old ones): it takes its
+    claim back instead of failing the record, so a newer process (the upgraded daemon, or the helper) can carry it out."""
+    from . import send_restore
+    try:
+        with dispatch.transaction(cfg.state_dir, keep_days=cfg.keep_days, ids=[did]) as items:
+            d = next((x for x in items if x.id == did), None)
+            if d is not None and d.state == "queued":
+                launches = max(0, d.extra.get(send_restore.LAUNCHES, 0) - 1)
+                d.extra = {**d.extra, send_restore.PHASE: "", send_restore.LAUNCHES: launches}
+                d.reason = f"等升版後的行程接手：{why}"
+    except (OSError, dispatch.DispatchError):
+        pass
+
+
 def fail_wake(cfg, did, why, now):
     with dispatch.transaction(cfg.state_dir, keep_days=cfg.keep_days, ids=[did]) as items:
         for x in items:
@@ -465,7 +480,7 @@ def fail_wake(cfg, did, why, now):
 
 def run_restore(cfg, run, did, out, *, now_fn=clock.now_dt, sleep=time.sleep, monotonic=time.monotonic):
     """The helper of a restore_child record: advance it until it is over or RESTORE_HELPER_S has passed. 0 when it ended done."""
-    from . import send
+    from . import send, treegate
     me = os.getpid()
     with dispatch.transaction(cfg.state_dir, keep_days=cfg.keep_days, ids=[did]) as items:
         d = next((x for x in items if x.id == did), None)
@@ -486,6 +501,9 @@ def run_restore(cfg, run, did, out, *, now_fn=clock.now_dt, sleep=time.sleep, mo
         cur = next((x for x in dispatch.load(cfg.state_dir, ids=[did]) if x.id == did), None)
         if cur is not None and cur.state == "queued" and not cur.extra.get("restore_phase"):
             why = recheck_restore(cfg, run, cur, now_fn())
+            if isinstance(why, treegate.OldProcess):  # this helper is older than the install: leave the record to a newer process
+                out(f"❌ {why}")
+                return 2
             if why:
                 fail_wake(cfg, did, why, now_fn())
                 out(f"❌ {why}")

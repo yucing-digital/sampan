@@ -4,13 +4,12 @@ import unittest
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest import mock
 
-from sampan import clock, tree, treegate, update
+from sampan import clock, tree, treegate, treerules
 from sampan.dispatch import Dispatch
 from sampan.registry import Row
 from sampan.status import State
-from tests.helpers import TOML, make_env, status_row
+from tests.helpers import TOML, make_env, running_release, status_row
 
 S1, S2, S3, S4 = (f"{i}{i}{i}{i}{i}{i}{i}{i}-0000-4000-8000-00000000000{i}" for i in range(1, 5))
 NOW = datetime(2026, 12, 13, 12, 0, 0, tzinfo=timezone.utc)
@@ -36,9 +35,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
-        p = mock.patch.object(update, "current_version", lambda: "0.37.0")
-        p.start()
-        self.addCleanup(p.stop)
+        running_release(self)
         self.make(self.EXTRA)
 
     def make(self, extra):
@@ -53,7 +50,8 @@ class Base(unittest.TestCase):
 
     def stamp(self, **over):
         base = {"at": clock.now_iso(), "by": "human", "version": "0.37.0", "y10_checked": True, "root": self.cfg.tree.root, "mode": self.cfg.tree.mode,
-                "owner": self.cfg.tree.owner, "never_stop_hash": treegate.never_stop_hash(self.cfg.tree.never_stop)}
+                "owner": self.cfg.tree.owner, "never_stop_hash": treegate.never_stop_hash(self.cfg.tree.never_stop),
+                "rules": treerules.TREE_RULES, "rules_cfg": treegate.rules_cfg_hash(self.cfg)}
         tree.edit(self.cfg.state_dir, lambda t: t.extra.__setitem__(tree.STAMP_KEY, {**base, **over}))
 
     def world(self, *, st=None, items=(), attach=None, rt=None, seen=None, now=NOW, lead_state=State.RUNNING, rows_=None, **over):

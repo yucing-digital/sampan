@@ -51,7 +51,9 @@ floor_per_owner = 3    # 這版會讀但沒有作用（接回的數量檢查用 
 
 ## 總開關
 
-`sampan tree enable`（人在終端機執行）會檢查：`[mcp] confirm` 是 true；root／owner 和 `never_stop` 有設且存在；每個 session 都有 owner（multi）；各 owner 的通知 7 天內 `notify test` 過；`y10_checked` 是 true；沒有比安裝時間更舊的 sampan 行程（升版後要重開 session）。它會請你逐一確認所有還沒確認的上級：session 開新 session 時記下的、以及 0.36 留下或以前手動設的（沒確認的不給任何權限；從 0.36 升上來，既有的上級要在這裡確認一次；也可以隨時用 `sampan tree confirm <session>` 或 `sampan tree parent <session> <上級>` 確認一個），然後在 `tree.json` 寫一個**開啟蓋章**，綁定版本、root、mode、owner、`[mcp] confirm`、`y10_checked` 和 `never_stop`。要 `[tree] enabled = true` **而且**蓋章有效，工具才會動；上面任何一項改了（包括 sampan 升版）蓋章就失效，工具拒絕，直到重新 `tree enable`。`sampan tree disable` 清掉蓋章。`sampan tree prune [--dry-run] [--runtime]` 清掉已不存在的 session 的紀錄（`--runtime` 連停止標記和事件也清）。
+`sampan tree enable`（人在終端機執行）會檢查：`[mcp] confirm` 是 true；root／owner 和 `never_stop` 有設且存在；每個 session 都有 owner（multi）；各 owner 的通知 7 天內 `notify test` 過；`y10_checked` 是 true；沒有比安裝時間更舊的 sampan 行程（升版後要重開 session）。它會請你逐一確認所有還沒確認的上級：session 開新 session 時記下的、以及 0.36 留下或以前手動設的（沒確認的不給任何權限；從 0.36 升上來，既有的上級要在這裡確認一次；也可以隨時用 `sampan tree confirm <session>` 或 `sampan tree parent <session> <上級>` 確認一個），然後在 `tree.json` 寫一個**開啟蓋章**，綁定 **tree 規則版本**（`TREE_RULES`，不是 sampan 版本）、root、mode、owner、`[mcp] confirm`、`y10_checked`、`never_stop`，和會改變規則的設定（context 上限、閒置、冷卻、regrace、額度、`floor_per_owner`、`owner_priority`、`rc_checked`、`codex_restore`、`[limits.owners]` 的 owner 對照；調 `idle_min` 這類參數也要重跑 enable）。要 `[tree] enabled = true` **而且**蓋章有效，工具才會動；上面任何一項改了蓋章就失效，工具拒絕，直到重新 `tree enable`。**升版本身不會讓蓋章失效**；只有改了 tree 規則的版本（`TREE_RULES` 加一）才要重跑一次，`doctor` 會說「這版改了 tree 規則」。從 0.39.2 或更早升上來，舊蓋章沒有規則版本，要重跑一次（之後升版不用）。**升版後，開著的 session、`hub serve`、`connect` daemon 仍要重開才能用 tree 工具**：升版前開的行程用的是舊規則，工具會拒絕並說「這個 session 是升版前開的」。
+
+**安全前提**：升版不再需要人重新確認，安全靠「改了規則一定把 `TREE_RULES` 加一」。`tests/test_tree_rules.py` 用固定情境的判定和核心程式的雜湊守著這件事（偵測器如 status、screens、`cmd_stop` 自己的拒絕條件、usage、limits、ctxcheck、procs 不算規則）；漏加一，權限改變就不再經人確認，所以改這些檔案的 PR 要審。dev／本地版（版本字串有 dev 或 local 部分）照舊綁版本字串和安裝時間。`sampan tree disable` 清掉蓋章。`sampan tree prune [--dry-run] [--runtime]` 清掉已不存在的 session 的紀錄（`--runtime` 連停止標記和事件也清）。
 
 ## y10_checked 要你確認什麼
 
@@ -133,7 +135,7 @@ floor_per_owner = 3    # 這版會讀但沒有作用（接回的數量檢查用 
 
 ## 降版安全
 
-先 `sampan tree disable`（它也會把還沒結束的 `stop_child`／`restore_child` 紀錄標成失敗，舊版就不會把它們當成信處理）。舊版（0.34.3 及更早）完全不讀 `tree.json`、`notify.json`、`[tree]`、`[notify]`，降版不會壞任何東西；升回來資料還在。
+先 `sampan tree disable`（它也會把還沒結束的 `stop_child`／`restore_child` 紀錄標成失敗，舊版就不會把它們當成信處理）。舊版（0.34.3 及更早）完全不讀 `tree.json`、`notify.json`、`[tree]`、`[notify]`，降版不會壞任何東西；升回來資料還在。0.39.2 以前的版本自己檢查蓋章裡的版本字串和安裝時間：降版後版本字串就和蓋章不同（降回寫蓋章的同一版，安裝時間也晚於蓋章），它們自己就拒絕，不會把新蓋章當有效；它們的 `doctor` 只會說「要重新 enable」。
 
 ## 疑難排解
 
@@ -153,7 +155,7 @@ floor_per_owner = 3    # 這版會讀但沒有作用（接回的數量檢查用 
 5. `new_session` 只在新 session 已登記且與呼叫者同一 owner（或呼叫者是 root）時記 parent；認不出呼叫者時不記。
 6. `notify test` 不證明收件人是誰；通過紀錄不偵測腳本內容的改變。
 7. 若有人在 root 的 tmux 裡開了 agent 冒充 root，`new_session` 會以 root 身分寫入跨 owner 的 parent（掛 root 的例外）；這是防呆，不是安全邊界。
-8. 開啟蓋章是防誤操作，不是安全邊界：每次使用都會檢查，但同一個系統帳號下能跑 Bash 的 agent 可以偽造 `tree.json`（蓋章裡的 `by` 是自己填的）。
+8. 開啟蓋章是防誤操作，不是安全邊界：每次使用都會檢查，但同一個系統帳號下能跑 Bash 的 agent 可以偽造 `tree.json`（蓋章裡的 `by` 是自己填的）。蓋章綁規則版本而不是 sampan 版本，所以升版不會讓它失效：它擋不到「改了規則卻忘了加 `TREE_RULES`」，那一層靠 `tests/test_tree_rules.py` 和審查。
 9. 0.37 的 agent 不能停或接回 Codex session。
 10. 背景 helper 中途死掉時，紀錄會失敗並寫「結果不明」；再試之前先看一下那個 session。
     helper 卡死（`ps` 看得到、但一直不結束）時紀錄不會自己失敗：`ps` 確認還活著的 helper 不受時間上限（只有 `ps` 讀不出來、超過約 750 秒才判「helper 狀態不明」失敗）。要由人在終端機殺掉那個 helper 的 pid（`ps aux | grep "tree-op run <派工編號>"` 找得到），下一輪會判它已結束、紀錄失敗，之後才能再 `stop_child`。

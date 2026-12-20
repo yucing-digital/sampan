@@ -6,11 +6,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from sampan import actionlog, notify, tree, treecmd, treegate, update
+from sampan import actionlog, notify, tree, treecmd, treegate, treerules, update
 from sampan.registry import Row, write_rows
 from sampan.send import TERMINAL, Caller, CallerUnsure
 from tests.fakes import FakeRunner, cp, pane_line, ps_line
-from tests.helpers import TOML, as_macos, make_env
+from tests.helpers import TOML, as_macos, make_env, running_release
 
 S1, S2, S3, S4, S5 = (f"{i}{i}{i}{i}{i}{i}{i}{i}-0000-4000-8000-00000000000{i}" for i in range(1, 6))
 NOW = datetime(2026, 12, 13, 12, 0, 0, tzinfo=timezone.utc)
@@ -37,9 +37,7 @@ class Base(unittest.TestCase):
         self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
         self.make(self.EXTRA)
         self.msgs, self.asked = [], []
-        p = mock.patch.object(update, "current_version", lambda: "0.37.0")  # the stamp records the running version
-        p.start()
-        self.addCleanup(p.stop)
+        running_release(self)  # the stamp records the running version
 
     def make(self, extra, notify_pass=True):
         self.cfg = make_env(self.tmp, TOML + extra)
@@ -104,6 +102,21 @@ class EnableTest(Base):
         self.enable()
         self.assertFalse(treegate.switch_on(self.cfg, self.tree(), installed_at=INSTALLED)[0])
         self.assertEqual(treegate.switch_on(self.cfg, self.tree(), installed_at=INSTALLED)[1][:4], "總開關未")
+
+    def test_a_valid_stamp_does_not_open_a_process_started_before_the_upgrade(self):
+        import sampan
+        self.enable()
+        self.assertEqual(treegate.switch_on(self.cfg, self.tree(), installed_at=INSTALLED), (True, ""))
+        with mock.patch.object(sampan, "BOOT_VERSION", "0.36.9"):
+            ok, why = treegate.switch_on(self.cfg, self.tree(), installed_at=INSTALLED)
+        self.assertFalse(ok)
+        self.assertIsInstance(why, treegate.OldProcess)
+        self.assertIn("升版前開的", why)
+
+    def test_a_stamp_written_now_carries_the_rules_version_and_the_settings_digest(self):
+        self.enable()
+        st = tree.stamp_of(self.tree())
+        self.assertEqual((st["rules"], st["rules_cfg"]), (treerules.TREE_RULES, treegate.rules_cfg_hash(self.cfg)))
 
     def test_config_alone_does_not_switch_on(self):
         ok, why = treegate.switch_on(self.cfg, self.tree(), installed_at=INSTALLED)
@@ -349,19 +362,49 @@ class StampTest(Base):
         cfg = make_env(Path(tempfile.mkdtemp()), TOML + GOOD.replace("y10_checked = true", "y10_checked = false\ncodex_restore = true"))
         self.assertIn("y10_checked", self.problem(cfg))
 
-    def test_an_install_after_the_stamp_breaks_it(self):
-        self.assertIn("升過版", self.problem(installed_at=NOW.timestamp() + 60))
-        self.assertEqual(self.problem(installed_at=NOW.timestamp() + 1), "")  # within the slack of whole seconds
-        self.assertIn("安裝時間", self.problem(installed_at=None))
+    def put(self, **kw):
+        tree.edit(self.state, lambda t: t.extra[tree.STAMP_KEY].update(kw))
 
-    def test_an_old_version_or_a_foreign_writer_is_no_stamp(self):
-        def put(**kw):
-            tree.edit(self.state, lambda t: t.extra[tree.STAMP_KEY].update(kw))
-        put(version="0.36.0")
-        self.assertIn("舊版", self.problem())
-        put(version="unknown")
-        self.assertIn("舊版", self.problem())
-        put(version="0.37.0", by="agent:x")
+    def test_an_upgrade_or_a_reinstall_after_the_stamp_does_not_break_it(self):
+        self.assertEqual(self.problem(installed_at=NOW.timestamp() + 3600), "")  # a release: only the rules version counts
+        self.assertEqual(self.problem(installed_at=None), "")
+
+    def test_a_dev_build_is_bound_to_its_version_and_install_time_as_before(self):
+        with mock.patch.object(update, "current_version", lambda: "0.37.1.dev3+gabc"):
+            self.assertIn("開發版", self.problem())  # the stamp was written by 0.37.0
+            self.put(version="0.37.1.dev3+gabc")
+            self.assertEqual(self.problem(), "")
+            self.assertIn("重裝過", self.problem(installed_at=NOW.timestamp() + 60))
+            self.assertEqual(self.problem(installed_at=NOW.timestamp() + 1), "")  # within the slack of whole seconds
+            self.assertIn("安裝時間", self.problem(installed_at=None))
+
+    def test_the_rules_version_decides_and_each_direction_says_its_own_thing(self):
+        self.put(rules=treerules.TREE_RULES - 1)
+        self.assertIn("這版改了 tree 規則", self.problem())
+        self.put(rules=treerules.TREE_RULES + 1)
+        self.assertIn("請升級", self.problem())
+        self.assertIn("較新版", self.problem())
+        for bad in (None, "1", True, 1.0):
+            self.put(rules=bad)
+            self.assertIn("改綁 tree 規則版本", self.problem(), repr(bad))
+        tree.edit(self.state, lambda t: t.extra[tree.STAMP_KEY].pop("rules", None))
+        self.assertIn("改綁 tree 規則版本", self.problem())
+
+    def test_a_setting_the_rules_depend_on_is_bound_in_the_stamp(self):
+        for what, extra in (("idle", GOOD.replace("enabled = true\n", "enabled = true\nidle_min = 5\n")),
+                            ("soft_ctx", GOOD.replace("enabled = true\n", "enabled = true\nsoft_ctx = 100000\n")),
+                            ("root_rate", GOOD.replace("enabled = true\n", "enabled = true\nroot_rate = 99\n"))):
+            with self.subTest(what):
+                cfg = make_env(Path(tempfile.mkdtemp()), TOML + extra)
+                self.assertIn("影響規則的設定", self.problem(cfg))
+
+    def test_an_unreadable_running_version_is_no_stamp(self):
+        for v in ("unknown", "", "not-a-version"):
+            with mock.patch.object(update, "current_version", lambda v=v: v):
+                self.assertIn("讀不出 sampan 的版本", self.problem(), repr(v))
+
+    def test_a_foreign_writer_is_no_stamp(self):
+        self.put(by="agent:x")
         self.assertIn("不是人寫的", self.problem())
 
     def test_a_stamp_that_is_not_a_dict_is_none(self):

@@ -7,13 +7,13 @@ from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
-from sampan import dispatch, send, tree, treegate, treeop, update
+from sampan import dispatch, send, tree, treegate, treeop
 from sampan.registry import write_rows
 from sampan.send import Caller
 from sampan.status import State
 from tests import test_mcp_server as mcp
 from tests.fakes import FakeRunner, cp
-from tests.helpers import status_row
+from tests.helpers import running_release, status_row
 from tests.test_treegate import NOW, S1, S2, S3, S4, SINGLE, rows
 from tests.test_treegate import Base as GateBase
 
@@ -458,9 +458,7 @@ class ToolTest(mcp.Base, GateBase):
     def setUp(self):
         mcp.Base.setUp(self)
         self.tmp = Path(self._tmp.name)
-        pv = mock.patch.object(update, "current_version", lambda: "0.37.0")
-        pv.start()
-        self.addCleanup(pv.stop)
+        running_release(self)
         self.make(SINGLE)
         write_rows(self.cfg.registry_path, rows(), "t", self.cfg.history_dir)
         self.caller = Caller("lead", "alice", "claude", "%1", id=S1)
@@ -621,6 +619,29 @@ class RecheckTest(GateBase):
     def test_a_record_that_waited_too_long_is_not_launched(self):
         why = treeop.recheck_restore(self.cfg, FakeRunner(strict=True), self.d, NOW + timedelta(seconds=treeop.WAKE_MAX_AGE_S + 1))
         self.assertIn("放太久", why)
+
+    def test_the_switch_refuses_a_process_started_before_the_upgrade_whatever_the_stamp_says(self):
+        import sampan
+        from sampan import update
+        with mock.patch.object(sampan, "BOOT_VERSION", "0.36.0"):
+            why = treeop.recheck_restore(self.cfg, FakeRunner(strict=True), self.d, NOW)
+        self.assertIsInstance(why, treegate.OldProcess)
+        self.assertIn("升版前開的", why)
+        self.assertIn(f"pid {__import__('os').getpid()}", why)
+        for boot in ("unknown", None):
+            with mock.patch.object(sampan, "BOOT_VERSION", boot):
+                self.assertIn("讀不出", treegate.old_process_problem())
+        with mock.patch.object(update, "current_version", lambda: "unknown"):
+            self.assertIn("讀不出", treegate.old_process_problem())
+
+    def test_a_dev_build_is_also_judged_by_the_install_time(self):
+        import sampan
+        from sampan import update
+        with mock.patch.object(update, "current_version", lambda: "0.37.1.dev3+gabc"), \
+                mock.patch.object(sampan, "BOOT_VERSION", "0.37.1.dev3+gabc"), mock.patch.object(sampan, "BOOT_INSTALLED_AT", 1000.0):
+            self.assertEqual(treegate.old_process_problem(installed_at=lambda: 1001.0), "")
+            self.assertIn("開發版", treegate.old_process_problem(installed_at=lambda: 1010.0))
+            self.assertIn("安裝時間", treegate.old_process_problem(installed_at=lambda: None))
 
     def test_a_rule_that_stopped_holding_gives_its_reason(self):
         with mock.patch.object(treegate, "gate_restore", lambda w, c, t: treegate.deny("不是你停的")):
@@ -786,6 +807,18 @@ class RestoreWorkTreeBranchTest(GateBase):
             self.work()
         self.assertEqual(started, [])
         self.assertEqual((self.record().state, self.record().reason), ("failed", "不是你停的"))
+
+    def test_a_process_older_than_the_install_leaves_the_record_to_a_newer_one(self):
+        old = treegate.OldProcess("這個 session 是升版前開的")
+        started = []
+        with mock.patch.object(treeop, "recheck_restore", lambda cfg, run, d, now: old), \
+                mock.patch("sampan.restore.start_one", lambda *a, **k: started.append(1) or ""):
+            self.work()
+        self.assertEqual(started, [])
+        rec = self.record()
+        self.assertEqual(rec.state, "queued")  # not failed: another process may carry it out
+        self.assertEqual(rec.extra.get("restore_phase", ""), "")
+        self.assertIn("等升版後的行程接手", rec.reason)
 
     def test_no_room_at_the_last_check_fails_the_tree_record_and_never_queues(self):
         gate = mock.Mock(passed=False, outcome=mock.Mock(verdict=mock.Mock(reason="執行中 5／上限 5")))

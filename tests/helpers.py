@@ -108,3 +108,15 @@ def no_systemd(test, problem="no systemd in tests"):
     patch.start()
     test.addCleanup(patch.stop)
 
+
+
+def running_release(test, version="0.37.0"):
+    """The running sampan is a clean release `version`, and this process was started on it (sampan.BOOT_VERSION): what the
+    tree tools need to be switched on. test.addCleanup undoes it."""
+    from unittest import mock
+
+    import sampan
+    from sampan import update
+    for p in (mock.patch.object(update, "current_version", lambda: version), mock.patch.object(sampan, "BOOT_VERSION", version)):
+        p.start()
+        test.addCleanup(p.stop)

@@ -402,14 +402,19 @@ def _tree_trail(cfg):
 def _tree_switch(cfg, tr, t, by_id):
     """The switch of the tree tools: [tree] enabled and the stamp `sampan tree enable` wrote must both hold."""
     from . import tree as tree_mod
-    from . import treegate
+    from . import treeenable, treegate
     stamp = tree_mod.stamp_of(tr)
     problem = treegate.stamp_problem(cfg, tr) if stamp is not None else "沒有 enable 戳記"
     if t.enabled and problem:
         return [Check("warn", f"[tree] enabled = true，但沒有生效：{problem}", "sampan tree enable（逐項檢查後寫戳記）；戳記和 config 兩邊都成立才生效")]
     if t.enabled:
         pending = sum(1 for i, e in tr.entries.items() if e.parent and not e.confirmed_at and i in by_id)
-        text = f"總開關已開：戳記 {stamp.get('at', '?')}（版本 {stamp.get('version', '?')}）"
+        text = f"總開關已開：戳記 {stamp.get('at', '?')}（規則版本 {stamp.get('rules', '?')}，寫於 sampan {stamp.get('version', '?')}）"
+        owners = sorted({tree_mod.effective_owner(cfg, tr, r)[0] for r in by_id.values() if r.state != "retired"} - {""})
+        stale_notify = treeenable.notify_problems(cfg, owners, datetime.now(timezone.utc))
+        if stale_notify:
+            return [Check("warn", text + "；通知可能失效：" + "；".join(stale_notify),
+                          "工具照常運作（戳記不看通知），但上級收不到提醒；照上面的指令重測")]
         if pending:
             return [Check("info", text + f"；{pending} 個上級還沒確認（不生效）", "sampan tree confirm <session>")]
         return [Check("info", text)]

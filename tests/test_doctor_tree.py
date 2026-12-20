@@ -7,10 +7,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from sampan import actionlog, doctor, tree, update
+from sampan import actionlog, doctor, tree
 from sampan.registry import Row, write_rows
 from tests.fakes import FakeRunner
-from tests.helpers import TOML, local_tz, make_env
+from tests.helpers import TOML, local_tz, make_env, running_release
 
 S1, S2, S3, S4 = (f"{i}{i}{i}{i}{i}{i}{i}{i}-0000-4000-8000-00000000000{i}" for i in range(1, 5))
 OWNERS = "\n[limits.owners]\nalice = ['alice']\nbob = ['work']\n"
@@ -26,9 +26,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
-        pv = mock.patch.object(update, "current_version", lambda: "0.37.0")
-        pv.start()
-        self.addCleanup(pv.stop)
+        running_release(self)
         self.make("\n[tree]\n")  # most tests are about a machine that wrote [tree]; the quiet ones say make("")
 
     def make(self, extra, rows=None):
@@ -233,9 +231,10 @@ class SectionTest(Base):
         self.assertEqual(len(fails), 1)
 
     def stamp(self, **over):
-        from sampan import treegate
+        from sampan import treegate, treerules
         base = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "by": "human", "version": "0.37.0", "y10_checked": True, "root": "",
-                "mode": "single", "owner": "alice", "never_stop_hash": treegate.never_stop_hash([S1])}
+                "mode": "single", "owner": "alice", "never_stop_hash": treegate.never_stop_hash([S1]),
+                "rules": treerules.TREE_RULES, "rules_cfg": treegate.rules_cfg_hash(self.cfg)}
         tree.edit(self.state, lambda t: t.extra.__setitem__(tree.STAMP_KEY, {**base, **over}))
 
     SWITCH = f'\n[tree]\nmode = "single"\nowner = "alice"\nnever_stop = ["{S1}"]\ny10_checked = true\n'
@@ -246,10 +245,29 @@ class SectionTest(Base):
         self.assertTrue(any("沒有生效" in c.title and "沒有 enable 戳記" in c.title for c in warns), warns)
 
     def test_enabled_with_a_valid_stamp_says_the_switch_is_on(self):
+        from sampan import treeenable
         self.make(self.SWITCH + "enabled = true\n")
         self.stamp()
-        self.assertTrue(any(c.level == "info" and "總開關已開" in c.title for c in self.checks()), self.levels())
-        self.assertFalse([c for c in self.checks() if c.level == "warn"])
+        with mock.patch.object(treeenable, "notify_problems", lambda cfg, owners, now: []):
+            checks = self.checks()
+        self.assertTrue(any(c.level == "info" and "總開關已開" in c.title and "規則版本 1" in c.title for c in checks), self.levels())
+        self.assertFalse([c for c in checks if c.level == "warn"])
+
+    def test_a_valid_stamp_with_a_notify_nobody_tested_is_a_warn_but_not_a_refusal(self):
+        self.make(self.SWITCH + "enabled = true\n")
+        self.stamp()
+        warns = [c for c in self.checks() if c.level == "warn"]
+        self.assertTrue(any("總開關已開" in c.title and "通知可能失效" in c.title for c in warns), self.levels())
+
+    def test_a_stamp_of_an_older_rules_version_says_this_version_changed_the_rules(self):
+        self.make(self.SWITCH + "enabled = true\n")
+        self.stamp(rules=0)
+        self.assertTrue(any(c.level == "warn" and "這版改了 tree 規則" in c.title for c in self.checks()), self.levels())
+
+    def test_a_stamp_without_rules_says_the_stamp_is_now_bound_to_the_rules_version(self):
+        self.make(self.SWITCH + "enabled = true\n")
+        self.stamp(rules=None)
+        self.assertTrue(any(c.level == "warn" and "改綁 tree 規則版本" in c.title for c in self.checks()), self.levels())
 
     def test_a_stale_stamp_is_a_warn(self):
         self.make(self.SWITCH + "enabled = true\n")

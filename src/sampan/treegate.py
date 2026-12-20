@@ -13,11 +13,12 @@ This module grows with the tools; it starts with the things the stopping marks a
 Pure functions of what they are given where they can be; the conversation file is the one thing read from disk.
 """
 import hashlib
+import json
 import os
 from dataclasses import dataclass
 from datetime import timedelta
 
-from . import clock, ctxcheck, lights, send, tree, update, usage
+from . import clock, ctxcheck, lights, send, tree, treerules, update, usage
 from .claude_state import find_transcript
 from .codex_state import find_rollout
 from .status import State
@@ -104,8 +105,38 @@ def stop_record_valid(cfg, row, record, live_agent=None):
 
 # ---- the switch --------------------------------------------------------------------------------------------------------------------------------
 
-MIN_VERSION = (0, 37, 0)  # the first version that has the tools: a stamp written by anything older is no stamp
-INSTALL_SLACK_S = 2  # the package's mtime and the stamp's time are both whole seconds
+INSTALL_SLACK_S = 2  # the package's mtime is a whole number of seconds (only a dev build is judged by it, see old_process_problem)
+
+
+class OldProcess(str):
+    """The reason switch_on refuses in a process started before an upgrade. A str, so every caller can show it; a caller that
+    could fail a record with it (the reattach rechecks) tells it apart and leaves the record to a newer process instead."""
+
+
+def _process_kind():
+    import sys
+    return " ".join(sys.argv[1:3])[:40] or "python"
+
+
+def old_process_problem(installed_at=update.installed_at):
+    """Why this process may not use the tree tools although the stamp holds ("" when it may): it was started before an
+    upgrade, so the rules in its memory are the old ones. Independent of the stamp. The version is read again every time and
+    compared with the one recorded when the package was first imported (sampan/__init__.py); a dev build, whose version
+    string does not move when it is edited, is judged by the install time as well."""
+    import sampan
+    who = f"行程 {_process_kind()}，pid {os.getpid()}"
+    now_v, boot_v = update.current_version(), sampan.BOOT_VERSION
+    if not now_v or now_v == "unknown" or not boot_v or boot_v == "unknown":
+        return OldProcess(f"讀不出 sampan 的版本，無法確認這個行程（{who}）是不是升版前開的")
+    if now_v != boot_v:
+        return OldProcess(f"這個 session 是升版前開的（{who}；開啟時 {boot_v}，現在 {now_v}；用的是舊規則），請重開它再用")
+    if update.clean_release(now_v) is None:
+        at = installed_at() if callable(installed_at) else installed_at
+        if at is None or sampan.BOOT_INSTALLED_AT is None:
+            return OldProcess(f"查不出 sampan 的安裝時間，無法確認這個行程（{who}）是不是升版前開的")
+        if at > sampan.BOOT_INSTALLED_AT + INSTALL_SLACK_S:
+            return OldProcess(f"這個 session 是升版前開的（{who}；開發版，程式在它開啟後又裝過；用的是舊規則），請重開它再用")
+    return ""
 
 
 def never_stop_hash(ids):
@@ -114,19 +145,41 @@ def never_stop_hash(ids):
     return hashlib.sha256("\n".join(sorted(ids)).encode()).hexdigest()[:16]
 
 
+def rules_cfg_hash(cfg):
+    """A short digest of the settings that decide who may be stopped or reattached and when (not the wording, not the switch):
+    kept in the stamp, so changing one needs a new `tree enable`, however long ago the stamp was written."""
+    t = cfg.tree
+    body = {"soft_ctx": t.soft_ctx, "hard_ctx": t.hard_ctx, "idle_min": t.idle_min, "regrace_min": t.regrace_min,
+            "cooldown_min": t.cooldown_min, "root_rate": t.root_rate, "parent_rate": t.parent_rate,
+            "floor_per_owner": t.floor_per_owner, "owner_priority": list(t.owner_priority), "rc_checked": t.rc_checked,
+            "codex_restore": t.codex_restore, "limits_owners": {name: list(profiles) for name, profiles in cfg.limits.owners}}
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
+
+
 def stamp_problem(cfg, tr, installed_at=update.installed_at):
     """Why the enable stamp in tree.json does not hold now ("" when it does). The stamp is bound to what it checked: the
-    version, root / mode / owner, [mcp] confirm, cross_owner_stop, y10_checked for Codex, the never_stop list and the install time
-    (an upgrade or a downgrade after it means a new `tree enable`). Config alone never switches anything on."""
+    tree rules version (not the sampan version: an upgrade that did not change the rules keeps it), root / mode / owner,
+    [mcp] confirm, cross_owner_stop, y10_checked for Codex, the never_stop list and the settings the rules depend on. A dev
+    build, whose rules may change with every edit, is bound to its version string and install time as before. Config alone
+    never switches anything on."""
+    now_v = update.current_version()
+    if not now_v or now_v == "unknown" or update.base_version(now_v) is None:
+        return "讀不出 sampan 的版本，無法確認 enable 戳記"
     stamp = tree.stamp_of(tr)
     if stamp is None:
         return "沒有 enable 戳記（sampan tree enable）"
     t = cfg.tree
     if stamp.get("by") != "human":
         return "enable 戳記不是人寫的"
-    version = update.base_version(str(stamp.get("version", "")))
-    if version is None or version < MIN_VERSION or str(stamp.get("version", "")) != update.current_version():
-        return f"enable 戳記是舊版寫的（{stamp.get('version') or '不明'}），要重新 sampan tree enable"
+    rules = stamp.get("rules")
+    if type(rules) is not int:
+        return "這版起戳記改綁 tree 規則版本，要重新 sampan tree enable 一次；之後只有改了 tree 規則的版本才要重跑"
+    if rules > treerules.TREE_RULES:
+        return f"戳記是較新版 sampan 寫的（規則 {rules}，這版 {treerules.TREE_RULES}）：請升級，或在這版重新 sampan tree enable"
+    if rules < treerules.TREE_RULES:
+        return f"這版改了 tree 規則（戳記 {rules} → 現在 {treerules.TREE_RULES}），要重新 sampan tree enable"
+    if update.clean_release(now_v) is None and str(stamp.get("version", "")) != now_v:
+        return f"開發版：enable 戳記是別的版本寫的（{stamp.get('version') or '不明'}），要重新 sampan tree enable"
     if stamp.get("y10_checked") is not True or not t.y10_checked:
         return "[tree] y10_checked 要是 true，而且要和 enable 當時一樣，要重新 sampan tree enable"
     for key, now in (("root", t.root), ("mode", t.mode), ("owner", t.owner)):
@@ -142,19 +195,26 @@ def stamp_problem(cfg, tr, installed_at=update.installed_at):
         return "[tree] never_stop 是空的"
     if stamp.get("never_stop_hash") != never_stop_hash(t.never_stop):
         return "[tree] never_stop 和 enable 當時不同，要重新 sampan tree enable"
-    at = clock.parse_iso(stamp.get("at"))
-    if at is None:
-        return "enable 戳記的時間讀不出來"
-    installed = installed_at() if callable(installed_at) else installed_at
-    if installed is None:
-        return "查不出 sampan 的安裝時間，無法確認 enable 之後沒有升版"
-    if installed > at.timestamp() + INSTALL_SLACK_S:
-        return "sampan 在 enable 之後升過版或重裝過，要重新 sampan tree enable"
+    if stamp.get("rules_cfg") != rules_cfg_hash(cfg):
+        return "[tree] 或 [limits.owners] 裡影響規則的設定（context 上限、閒置、冷卻、額度、owner 對照…）和 enable 當時不同，要重新 sampan tree enable"
+    if update.clean_release(now_v) is None:
+        at = clock.parse_iso(stamp.get("at"))
+        if at is None:
+            return "enable 戳記的時間讀不出來"
+        installed = installed_at() if callable(installed_at) else installed_at
+        if installed is None:
+            return "查不出 sampan 的安裝時間，無法確認 enable 之後沒有重裝（開發版）"
+        if installed > at.timestamp() + INSTALL_SLACK_S:
+            return "開發版在 enable 之後重裝過，要重新 sampan tree enable"
     return ""
 
 
 def switch_on(cfg, tr, installed_at=update.installed_at):
-    """(on, why not): the tools act only when [tree] enabled is true AND the stamp holds."""
+    """(on, why not): the tools act only when this process is not older than the install, [tree] enabled is true AND the
+    stamp holds."""
+    old = old_process_problem(installed_at)
+    if old:
+        return False, old
     if not cfg.tree.enabled:
         return False, "總開關未開（[tree] enabled 不是 true）"
     why = stamp_problem(cfg, tr, installed_at)

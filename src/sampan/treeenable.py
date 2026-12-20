@@ -7,7 +7,7 @@ then writes the stamp and the confirmations in one tree.edit, after checking ite
 """
 from dataclasses import dataclass, field
 
-from . import update
+from . import treerules, update
 from .tree import effective_owner
 
 
@@ -53,8 +53,30 @@ def structure_failures(cfg, rows, tr):
     return out
 
 
-def run_checks(cfg, rows, tr, run, *, now, installed_at=update.installed_at, ps=update.stale_sampan_processes):
+def notify_problems(cfg, owners, now):
+    """Why the notification of any of these owners cannot be relied on (a list of texts, empty when all can): used by
+    `tree enable` (a hard check) and by doctor (the stamp does not look at it again)."""
     from . import notify  # notify imports treecmd, which imports this module
+    problems = []
+    state, bad = notify.read_state(cfg.state_dir)
+    if notify.state_newer(cfg.state_dir):
+        problems.append("notify.json 是較新版本寫的，請升級 sampan")
+    elif bad:
+        problems.append(notify.broken_message(bad))
+    else:
+        for owner in owners:
+            ncfg = cfg.notify.get(owner)
+            record = state.get(owner)
+            if ncfg is None or ncfg.problems or not ncfg.command:
+                problems.append(f"{owner} 沒有可用的 [notify.{owner}]")
+            elif not record or not notify.is_current(record, ncfg):
+                problems.append(f"{owner} 的通知還沒用現在的設定測過（sampan notify test {owner}）")
+            elif notify.stale(record, now):
+                problems.append(f"{owner} 的 notify test 超過 {notify.STALE_DAYS} 天（sampan notify test {owner}）")
+    return problems
+
+
+def run_checks(cfg, rows, tr, run, *, now, installed_at=update.installed_at, ps=update.stale_sampan_processes):
     t, rep = cfg.tree, Report()
     by_id = {r.id: r for r in rows if r.id}
     live = _live(rows)
@@ -75,22 +97,7 @@ def run_checks(cfg, rows, tr, run, *, now, installed_at=update.installed_at, ps=
                               if e.parent and i in by_id and by_id[i].state != "retired"
                               and (tr.parent_chain(i) or [""])[-1] != t.root)
     owners = sorted({effective_owner(cfg, tr, r)[0] for r in live} - {""})
-    problems = []
-    state, bad = notify.read_state(cfg.state_dir)
-    if notify.state_newer(cfg.state_dir):
-        problems.append("notify.json 是較新版本寫的，請升級 sampan")
-    elif bad:
-        problems.append(notify.broken_message(bad))
-    else:
-        for owner in owners:
-            ncfg = cfg.notify.get(owner)
-            record = state.get(owner)
-            if ncfg is None or ncfg.problems or not ncfg.command:
-                problems.append(f"{owner} 沒有可用的 [notify.{owner}]")
-            elif not record or not notify.is_current(record, ncfg):
-                problems.append(f"{owner} 的通知還沒用現在的設定測過（sampan notify test {owner}）")
-            elif notify.stale(record, now):
-                problems.append(f"{owner} 的 notify test 超過 {notify.STALE_DAYS} 天（sampan notify test {owner}）")
+    problems = notify_problems(cfg, owners, now)
     hard("notify", "；".join(problems))
     hard("y10_checked", "" if t.y10_checked else "[tree] y10_checked 要由你讀過 docs/tree.md 的「y10_checked 要你確認什麼」後自己設成 true")
     hard("cross_owner_stop", "[tree] cross_owner_stop 要是 false（跨人要到之後的版本）" if t.cross_owner_stop else "")
@@ -125,6 +132,6 @@ def stamp(cfg, rep, skipped, at):
     """The enable stamp for tree.json (at: ISO time)."""
     from . import treegate
     t = cfg.tree
-    return {"at": at, "by": "human", "version": update.current_version(),
-            "y10_checked": bool(t.y10_checked), "root": t.root, "mode": t.mode, "owner": t.owner, "never_stop_hash": treegate.never_stop_hash(t.never_stop),
+    return {"at": at, "by": "human", "version": update.current_version(), "rules": treerules.TREE_RULES,
+            "rules_cfg": treegate.rules_cfg_hash(cfg), "y10_checked": bool(t.y10_checked), "root": t.root, "mode": t.mode, "owner": t.owner, "never_stop_hash": treegate.never_stop_hash(t.never_stop),
             "checks": list(rep.passed), "skipped": list(skipped)}
