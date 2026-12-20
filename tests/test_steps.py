@@ -586,6 +586,21 @@ class SessionPeekTest(unittest.TestCase):
         self.write()
         self.assertEqual(SessionPeek(self.cfg, self.runner, "%7")().bridge, "")
 
+    def test_a_claude_restarted_in_the_pane_is_found_again_after_a_while(self):
+        from tests.fakes import cp, ps_line
+        self.write(bridgeSessionId="session_OLD")
+        now = [0]
+        peek = SessionPeek(self.cfg, self.runner, "%7", clock=lambda: now[0])
+        self.assertEqual(peek().bridge, "session_OLD")
+        # the Claude in the pane is replaced: a new pid and its own file (the old file may stay behind)
+        self.runner.on(["ps", "-A"], cp(out=ps_line(4001, 1, "claude", "claude --name x") + "\n"))
+        self.write_session(self.cfg, "alice", 4001, tmux="x:@1.%7",
+                           raw='{"pid": 4001, "sessionId": "e70d5dbc-0000-4000-8000-000000000002", "cwd": "/w", "status": "idle", '
+                               '"tmux": "x:@1.%7", "name": "n", "nameSince": 6, "updatedAt": 10, "bridgeSessionId": "session_NEW"}')
+        self.assertEqual(peek().bridge, "session_OLD")  # within RELOCATE_S: the cached file
+        now[0] = SessionPeek.RELOCATE_S
+        self.assertEqual(peek().bridge, "session_NEW")
+
     def test_other_pane_or_no_file_is_none_and_reads_again_next_time(self):
         self.assertIsNone(SessionPeek(self.cfg, self.runner, "%7")())  # no file yet
         self.write(bridgeSessionId="session_X")

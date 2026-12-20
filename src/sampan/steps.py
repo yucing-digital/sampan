@@ -7,6 +7,7 @@ text+Enter, Up, Enter and Escape, and Enter on the menu only with the cursor ver
 not recognise → Escape and a reason."""
 import json
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -155,11 +156,14 @@ class SessionInfo:
 
 class SessionPeek:
     """Reads the session file of the Claude in one pane (called again and again while waiting): SessionInfo, or None
-    when the file cannot be found or read. Which file it is gets looked up once (the pane's live Claude process)."""
+    when the file cannot be found or read. Which file it is (the pane's live Claude process) is looked up again every
+    RELOCATE_S: a Claude that was restarted in the pane has another pid, and the old file must not be read for ever."""
+    RELOCATE_S = 5
 
-    def __init__(self, cfg, run, pane):
-        self.cfg, self.run, self.pane = cfg, run, pane
+    def __init__(self, cfg, run, pane, *, clock=time.monotonic):
+        self.cfg, self.run, self.pane, self._clock = cfg, run, pane, clock
         self._path = None
+        self._located = None
 
     def _locate(self):
         profiles = list(self.cfg.profiles.values())
@@ -171,8 +175,9 @@ class SessionPeek:
 
     def __call__(self):
         try:
-            if self._path is None:
+            if self._path is None or self._located is None or self._clock() - self._located >= self.RELOCATE_S:
                 self._path = self._locate()
+                self._located = self._clock()
             if self._path is None:
                 return None
             data = json.loads(self._path.read_text())
@@ -180,6 +185,7 @@ class SessionPeek:
                                int(data.get("nameSince") or 0), int(data.get("updatedAt") or 0))
         except (OSError, ValueError, TypeError, AttributeError):
             self._path = None  # the process may have been replaced: look again next time
+            self._located = None
             return None
 
 
