@@ -32,8 +32,10 @@ class NoConfig(unittest.TestCase):
         self.addCleanup(q.stop)
 
     def run_cli(self, argv):
-        # Python 3.13 reports an unclosed sqlite connection (a hub Core an earlier test left open) when it is collected, and
-        # that can happen in the middle of this test, into the stderr captured below: collect now, outside the capture
+        # Python 3.13 reports an unclosed sqlite connection of an earlier test when it is collected (a ResourceWarning on
+        # stderr), and that can happen in the middle of this test, into the stderr captured below: collect now, outside the
+        # capture. The one that leaks in the suite today comes from tests/test_webview.py (a sqlite connection a
+        # Reader test leaves open), not from a hub Core.
         gc.collect()
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):

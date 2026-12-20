@@ -153,7 +153,28 @@ class NoWriteTest(unittest.TestCase):
             resources.snapshot(self.run, self.cfg.state_dir, self.cfg.limits)
         self.assertTrue((self.cfg.state_dir / "resources.json").exists(), "the normal sample still keeps its file")
 
+    def test_the_write_out_note_is_not_written_by_a_page(self):
+        """resources._note appends to actions.log when the write-out rate passes half the threshold: not with write=False."""
+        from sampan import resources
+        t0 = 1_000_000.0
+        boot = self.RAW["boot"]
+        resources._write_state(self.cfg.state_dir, {"t": t0, "swapouts": 1000, "boot": boot}, None, boot, t0)
+        before = state_files(self.tmp)
+        raw = {**self.RAW, "swapouts": 1000 + 10 * self.cfg.limits.swapout_per_min}  # 10x the threshold per minute
+        with mock.patch("sampan.resources.read_raw", return_value=raw):
+            snap = resources.snapshot(self.run, self.cfg.state_dir, self.cfg.limits, now=t0 + 60, write=False)
+        self.assertGreater(snap.rate, self.cfg.limits.swapout_per_min / 2)  # the branch is reached
+        self.assertEqual(state_files(self.tmp), before)
+        self.assertFalse((self.cfg.state_dir / "actions.log").exists())
+        with mock.patch("sampan.resources.read_raw", return_value=raw):  # control: the sampler's own call does write the note
+            resources.snapshot(self.run, self.cfg.state_dir, self.cfg.limits, now=t0 + 60)
+        self.assertIn("swap 寫出", (self.cfg.state_dir / "actions.log").read_text())
+
     def test_every_page_writes_nothing(self):
+        # What this patch set can and cannot see: `boom` only fails a call that is made and then propagates. A write inside a
+        # broad `except Exception` (several readers swallow errors so a page never breaks) would raise AssertionError, be
+        # swallowed, and leave this test green. The real check is the last line: no state file changed, byte for byte and
+        # mtime. Keep that comparison, and add a write path to the patch list when one is added to a page.
         boom = mock.Mock(side_effect=AssertionError("a page wrote"))
         r = webview.Reader(self.cfg, self.run, owner="alice", installed_at=lambda: 1.0)
         before = state_files(self.tmp)

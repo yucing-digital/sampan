@@ -377,14 +377,49 @@ class XssTest(unittest.TestCase):
 
 
 def compatible(got, want):
-    """Same fields. null (a reading this platform cannot give) and an empty list (nothing to show) match anything."""
-    if got in ("null", []) or want in ("null", []):
-        return True
+    """Same fields. Both sides are shapes (see shape()). A wildcard stands only for what a platform may not give: null matches a
+    scalar's type name or an empty list, and an empty list (nothing to show) matches any list. null against a dict or a
+    non-empty list, an empty list against a dict or a scalar, and a dict or list against a scalar are differences."""
+    def scalar(v):
+        return isinstance(v, str)
+    if got == "null" or want == "null":
+        other = want if got == "null" else got
+        return other == "null" or scalar(other) or other == []
+    if got == [] or want == []:
+        return isinstance(got, list) and isinstance(want, list)
     if isinstance(got, dict) and isinstance(want, dict):
         return got.keys() == want.keys() and all(compatible(got[k], want[k]) for k in got)
     if isinstance(got, list) and isinstance(want, list):
         return compatible(got[0], want[0])
     return got == want
+
+
+class CompatibleTest(unittest.TestCase):
+    def test_wildcards_stand_only_for_a_missing_reading(self):
+        self.assertTrue(compatible("null", "int"))
+        self.assertTrue(compatible("str", "null"))
+        self.assertTrue(compatible("null", []))
+        self.assertTrue(compatible([], [{"a": "int"}]))
+        self.assertTrue(compatible([{"a": "int"}], []))
+        self.assertTrue(compatible({"a": "null"}, {"a": "str"}))
+
+    def test_null_against_a_dict_or_a_non_empty_list_is_a_difference(self):
+        self.assertFalse(compatible("null", {"a": "int"}))
+        self.assertFalse(compatible({"a": "int"}, "null"))
+        self.assertFalse(compatible("null", [{"a": "int"}]))
+        self.assertFalse(compatible([{"a": "int"}], "null"))
+        self.assertFalse(compatible({"x": "null"}, {"x": {"a": "int"}}))
+
+    def test_an_empty_list_against_a_dict_or_a_scalar_is_a_difference(self):
+        self.assertFalse(compatible([], {"a": "int"}))
+        self.assertFalse(compatible("str", []))
+        self.assertFalse(compatible([], "int"))
+
+    def test_other_differences_still_fail(self):
+        self.assertFalse(compatible({"a": "int"}, {"b": "int"}))
+        self.assertFalse(compatible("int", "str"))
+        self.assertFalse(compatible([{"a": "int"}], [{"a": "str"}]))
+        self.assertFalse(compatible({"a": "int"}, [{"a": "int"}]))
 
 
 def shape(v):
