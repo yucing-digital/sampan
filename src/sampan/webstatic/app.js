@@ -163,7 +163,9 @@
     if (timer) { clearTimeout(timer); timer = null; }
     var root = document.getElementById("root");
     var parts = (location.hash || "#/").slice(2).split("/");
-    var page = parts[0] || "overview", arg = decodeURIComponent(parts[1] || "");
+    var arg = parts[1] || "";
+    try { arg = decodeURIComponent(arg); } catch (e) { arg = ""; }
+    var page = parts[0] || "overview";
     document.querySelectorAll("#nav a").forEach(function (a) {
       var cur = a.getAttribute("data-p") === (page === "s" ? "overview" : page === "d" ? "dispatches" : page);
       if (cur) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
@@ -183,6 +185,8 @@
   var m = /(?:^|[#&])t=([^&]+)/.exec(location.hash || "");
   if (m) {
     history.replaceState(null, "", location.pathname + "#/");
-    redeem(decodeURIComponent(m[1])).then(function (ok) { if (ok) route(); });
+    var tok = m[1];
+    try { tok = decodeURIComponent(tok); } catch (e) { /* the token is url-safe: used as it is */ }
+    redeem(tok).then(function (ok) { if (ok) route(); });
   } else { route(); }
 })();

@@ -15,9 +15,9 @@ sampan web [--port N] [--as OWNER] [--copy]
 - 印出一個網址 `http://127.0.0.1:<埠>/#t=<權杖>`。**這個網址只能用一次。** 第一次開啟時，網頁把權杖換成密鑰，放在瀏覽器分頁
   （`sessionStorage`），之後用標頭送出。第二次有人兌換（權杖對不對都算）整個服務就失效：所有密鑰作廢，終端機會說，要重新執行
   `sampan web`。
-- `--as OWNER`：你是誰；只有這個 owner 的 session 會給畫面快照。預設是 `[tree] owner`。
+- `--as OWNER`：你是誰；只有這個 owner 的 session 會給畫面快照。**設定裡只要有 owner 的概念**（`[limits.owners]`、`[tree] owner`、`tree.json` 裡的 owner，或讀不了的 `tree.json`），`--as` 就是必填，而且要是已知的 owner，否則 `sampan web` 不啟動。沒有 owner 的 session 不屬於任何人，空的 `--as` 對不上任何 session（fail closed）。只有完全沒有 owner 概念的機器，才把所有 session 都當成你的。`[tree] mode = "single"` 時，`[tree] owner` 是**所有** session 的 owner，所以那個模式下每個 session 都屬於它。
 - `--copy`：用 `pbcopy`（stdin）複製網址。`sampan web` 不會幫你開瀏覽器，所以權杖不會出現在行程參數裡。
-- 密鑰閒置 30 分鐘失效，重新執行即可；「登出」會忘掉這個分頁的密鑰。
+- 密鑰閒置 30 分鐘，服務就結束（權杖也不能再用），重新執行即可；「登出」會忘掉這個分頁的密鑰。
 - 它不跑 `migrate`、也不移除升版通知（兩者都會寫檔）。資料還沒升級時，網頁會警告：先跑任何其他 sampan 指令。
 
 ## 有哪些頁
@@ -40,13 +40,13 @@ session 的 owner（`tree.json`、`[tree] owner`、`[limits.owners]`）對 `--as
 
 某個 `sampan mcp serve` 是在目前安裝的套件寫入之前啟動的，就是升版前的版本（顯示「升版前啟動」：在那個 session 輸入 `/mcp`、
 選 sampan、Reconnect）。pane 底下沒有 `sampan mcp serve` 是「沒有 sampan 行程」；`ps`／tmux 讀不到或安裝時間不明是「無法判斷」。
-這些都從行程表讀，不看心跳，所以有沒有心跳都一樣。同一個 pane 裡舊的 `sampan send` 或 sampan 畫面不會讓 session 被標成舊。
+同一個 session 有好幾個 `sampan mcp serve` 時，以啟動最晚的為準（舊的旁邊有新的，不算舊）。這些都從行程表讀，不看心跳，所以有沒有心跳都一樣。同一個 pane 裡舊的 `sampan send` 或 sampan 畫面不會讓 session 被標成舊。
 
 ## 讀什麼、不寫什麼
 
 只讀：登記表、`folders.json`、`tree.json`、`wake.json`、`ctx.json`、`seen.json`、`dispatches.db`、更新快取、行程表、tmux
 （`list-*`、`show-*`、`display-message`、`capture-pane`）。不呼叫 `dispatch.transaction`、`lights.mark_seen`、
-`migrate.ensure`、`machine.load_or_create`、`resources.snapshot`（它們會寫）；所有外部指令都經過一個只放行讀取的 runner。
+`migrate.ensure`、`machine.load_or_create`、`resources.snapshot`（它們會寫）；所有外部指令都經過一份只放行讀取的清單（`webview.is_read`：`ps`、`sysctl -n`、`vm_stat`、唯讀的 `tmux` 子指令（`;` 串接的每一段都檢查）、`launchctl print`、`git config --list`…），其餘一律拒絕。診斷頁不跑 `claude auth status`（它可能連網刷新登入），並註明沒檢查。
 `dispatch.load` 用讀寫連線開資料庫（`store.py` 沒有唯讀模式），但不寫入；SQLite 可能在旁邊建 `-wal`、`-shm`。
 
 ## 擋不住的
@@ -57,6 +57,7 @@ session 的 owner（`tree.json`、`[tree] owner`、`[limits.owners]`）對 `--as
   它拿到的是所有 session 的狀態，以及它自己 owner 的畫面。
 - 網址用掉之前會留在終端機捲動紀錄和瀏覽器歷史；同帳號的行程讀得到 pane。權杖只能用一次，用過的網址已經沒用。
 - 同機其他系統帳號連得到 `127.0.0.1`，有 ssh 的人可以轉埠；權杖是唯一的防線。`Host` 要是 loopback 名稱（埠不限，ssh 轉埠用得到）。
+- 能讓你的瀏覽器第二次打開這個網址的人（別的網站可以把分頁導到它）會用第二次兌換讓服務失效。這只是中斷，不洩漏資料，重新執行 `sampan web` 即可。
 - 瀏覽器擴充套件讀得到網頁；agent 操作你已登入的瀏覽器分頁，拿到的就是你拿到的。
 - `--as` 是你自己說的；伺服器分不出瀏覽器前面是誰。
 - 沒重開的 `sampan web` 用的是啟動它那一版的規則；設定頁會同時顯示兩個版本。

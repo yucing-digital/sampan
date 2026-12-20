@@ -16,10 +16,10 @@ sampan web [--port N] [--as OWNER] [--copy]
 - It prints one address, `http://127.0.0.1:<port>/#t=<token>`. **The address works once.** The first visit trades the token
   for a key that the page keeps in the browser tab (`sessionStorage`) and sends in a header. A second visit with any token
   ends the service: every key is dropped, the terminal says so, and you start `sampan web` again.
-- `--as OWNER` says who you are: only that owner's sessions get a screen snapshot. Default: `[tree] owner`.
+- `--as OWNER` says who you are: only that owner's sessions get a screen snapshot. **When the configuration has any idea of owners** (`[limits.owners]`, `[tree] owner`, or an owner in `tree.json`, or a `tree.json` that cannot be read), `--as` is required and must be one of the known owners, otherwise `sampan web` does not start. A session with no owner is nobody's, and an empty `--as` matches nothing (it fails closed). Only a machine with no idea of owners at all treats every session as yours. With `[tree] mode = "single"` the `[tree] owner` becomes the owner of **every** session, so in that mode every session is that owner's.
 - `--copy` puts the address on the clipboard with `pbcopy` (stdin); `sampan web` never opens a browser, so the token does
   not appear in a process's arguments.
-- A key unused for 30 minutes stops working; start the page again. "登出" forgets the key in the tab.
+- A key unused for 30 minutes ends the service (the token cannot be used again either); start the page again. "登出" forgets the key in the tab.
 - It does not run `migrate` and does not remove the upgrade notice (both write). If the data is not upgraded yet, the page
   shows a warning: run any other `sampan` command first.
 
@@ -45,7 +45,7 @@ server refuses, not only the page). "Another owner" is decided by the session's 
 A running `sampan mcp serve` that started before the installed package was written runs the version before the last update
 (it is shown as "started before the upgrade": type `/mcp` in that session, pick sampan, Reconnect). A session with no
 `sampan mcp serve` under its pane is "no sampan process"; when `ps` or tmux cannot be read, or the install time is unknown,
-it is "cannot tell". This is read from the process table, not from the heartbeats, so it is the same with or without them.
+it is "cannot tell". When a session has several `sampan mcp serve` processes, the latest start counts (a stale one next to a newer one does not make it stale). This is read from the process table, not from the heartbeats, so it is the same with or without them.
 An old `sampan send` or sampan screen in the same pane does not make the session old.
 
 ## What it reads, and what it never writes
@@ -53,7 +53,7 @@ An old `sampan send` or sampan screen in the same pane does not make the session
 Reads only: the registry, `folders.json`, `tree.json`, `wake.json`, `ctx.json`, `seen.json`, `dispatches.db`, the update
 cache, the process table and tmux (`list-*`, `show-*`, `display-message`, `capture-pane`). It does not call
 `dispatch.transaction`, `lights.mark_seen`, `migrate.ensure`, `machine.load_or_create` or `resources.snapshot` (they
-write), and it runs every command through a runner that refuses anything that is not such a read. `dispatch.load` opens the
+write), and it runs every command through a runner with a list of reads (`webview.is_read`: `ps`, `sysctl -n`, `vm_stat`, read-only `tmux` sub-commands checked for every `;` segment, `launchctl print`, `git config --list`, …); anything else is refused. The diagnostics page does not run `claude auth status` (it can refresh the login over the network) and says so. `dispatch.load` opens the
 database read-write (there is no read-only mode in `store.py`) but does not write; SQLite may create the `-wal` and `-shm`
 files beside it.
 
@@ -68,6 +68,7 @@ A guard against accidents, not a boundary.
   the pane. The token works once, so a used address is dead.
 - Any other system account on this machine can reach `127.0.0.1`, and anyone with ssh can forward the port. The token is the
   only guard. `Host` must be a loopback name (any port, for ssh tunnels).
+- Anyone who can make your browser open the address a second time (another site can navigate a tab to it) ends the service by that second redemption. It only interrupts: nothing is leaked, you start `sampan web` again.
 - A browser extension can read the page. An agent that drives your logged-in browser tab gets what you get.
 - `--as` is what you say you are; the server cannot tell who is in front of the browser.
 - A `sampan web` left running keeps the rules of the version that started it; the settings page shows both versions.

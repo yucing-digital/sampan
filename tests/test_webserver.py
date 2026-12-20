@@ -12,6 +12,7 @@ from unittest import mock
 
 from sampan import person, webcmd, webserver, webview
 from sampan.registry import Row, write_rows
+from tests.fakes import FakeRunner
 from tests.test_webview import A, build, state_files
 
 GOLDEN = Path(__file__).parent / "golden" / "web_api.json"
@@ -173,6 +174,9 @@ class SecurityTest(Base):
         now[0] += webserver.IDLE_S + 1
         self.assertFalse(a.check(key))
         self.assertTrue(said)
+        self.assertTrue(a.dead, "an idle service ends: the token is not usable again")
+        self.assertEqual(a.redeem(a.token, "x"), (None, 410))
+        self.assertIn("失效", said[-1])
 
     def test_no_logs_of_paths(self):
         L = self.live
@@ -219,6 +223,125 @@ class OwnerTest(Base):
         L.login()
         for path in ("/api/overview", "/api/session/mine", "/api/session/theirs"):
             self.assertNotIn(b"line one", L.get(path)[2], path)
+
+
+class RobustTest(Base):
+    def test_a_failing_handler_is_a_500_json(self):
+        L = self.live
+        L.login()
+        with mock.patch.object(webview.Reader, "snapshot", side_effect=RuntimeError("x")):
+            st, hdr, data = L.get("/api/session/mine/snapshot")
+        self.assertEqual((st, json.loads(data)), (500, {"error": "RuntimeError"}))
+        with mock.patch.object(webview.Reader, "dispatch", side_effect=RuntimeError("x")):
+            self.assertEqual(L.get("/api/dispatch/abcd")[0], 500)
+        with mock.patch.object(webview.Reader, "overview", side_effect=RuntimeError("x")):
+            st, _, data = L.get("/api/overview")
+            self.assertIn("error", json.loads(data))
+        self.assertEqual(L.get("/api/overview")[0], 200)
+
+    def test_the_librarys_own_errors_carry_the_headers(self):
+        import socket
+        s = socket.create_connection(("127.0.0.1", self.live.port), timeout=5)
+        s.sendall(b"GET /" + b"a" * 70000 + b" HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        raw = b""
+        while chunk := s.recv(4096):
+            raw += chunk
+        s.close()
+        text = raw.decode("latin-1").lower()
+        self.assertIn("content-security-policy", text)
+        self.assertIn("cache-control: no-store", text)
+
+    def test_long_session_names_and_the_cache_are_bounded(self):
+        L = self.live
+        L.login()
+        self.assertEqual(L.get("/api/session/" + "a" * 300)[0], 404)
+        for i in range(webserver.MAX_CACHE * 2):
+            L.get(f"/api/session/n{i}")
+        self.assertLessEqual(len(L.server.pages.cache), webserver.MAX_CACHE + 1)
+
+
+class DiagnosticsTest(unittest.TestCase):
+    def test_a_machine_with_the_launchd_plist_still_gets_its_diagnostics(self):
+        import plistlib
+
+        from sampan import doctor, launchd
+        cfg, run = build(Path(tempfile.mkdtemp()))
+        path = launchd.plist_path(cfg.home)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(plistlib.dumps({"Label": launchd.LABEL, "ProgramArguments": launchd.expected_program(doctor.current_sampan()),
+                                         "StartCalendarInterval": launchd.SCHEDULE}))
+        r = webview.Reader(cfg, run, owner="alice", installed_at=lambda: 1.0)
+        out = r.diagnostics()
+        self.assertGreater(len(out["checks"]), 5, out)
+        self.assertNotIn("error", out)
+        self.assertFalse([c for c in out["checks"] if "沒做" in c["title"] and "launchctl" in c["detail"]])
+        self.assertTrue([c for c in out["checks"] if "登入狀態：離線" in c["title"]])
+        self.assertFalse([c for c in run.calls if c["args"][:3] == ["claude", "auth", "status"]], "no login refresh from the page")
+        if __import__("sys").platform == "darwin":
+            self.assertTrue([c for c in run.calls if c["args"][:2] == ["launchctl", "print"]])
+
+
+class OwnerRulesTest(unittest.TestCase):
+    """Fails closed (0.40 review): who is "mine" for each shape of configuration."""
+
+    def reader(self, toml_extra, owner, tree_json=None):
+        from tests.helpers import TOML, make_env
+        tmp = Path(tempfile.mkdtemp())
+        cfg = make_env(tmp, TOML + toml_extra)
+        write_rows(cfg.registry_path, [Row("one", "claude", "alice", A, "/c"), Row("two", "claude", "work", "bbbbbbbb-0000-4000-8000-000000000002", "/c")],
+                   "t", cfg.history_dir)
+        if tree_json is not None:
+            cfg.state_dir.mkdir(parents=True, exist_ok=True)
+            (cfg.state_dir / "tree.json").write_text(json.dumps(tree_json))
+        return cfg, webview.Reader(cfg, __import__("tests.fakes", fromlist=["x"]).FakeRunner(), owner=owner, installed_at=lambda: 1.0)
+
+    def mine(self, r):
+        return {s["name"]: s["mine"] for s in r.overview()["sessions"]}
+
+    def test_no_idea_of_owners_everything_is_mine(self):
+        cfg, r = self.reader("", "")
+        self.assertEqual(webview.owner_setup(cfg)[0], False)
+        self.assertEqual(webview.owner_problem(cfg, ""), "")
+        self.assertEqual(self.mine(r), {"one": True, "two": True})
+
+    def test_limits_owners_fail_closed(self):
+        extra = '\n[limits.owners]\nalice = ["alice"]\n'  # work has no owner
+        cfg, r = self.reader(extra, "alice")
+        self.assertEqual(self.mine(r), {"one": True, "two": False}, "an empty owner is nobody's, not the viewer's")
+        cfg, r = self.reader(extra, "")
+        self.assertEqual(self.mine(r), {"one": False, "two": False}, "an empty viewer is no session's owner")
+
+    def test_multi_mode_with_a_tree_owner_and_owners(self):
+        extra = '\n[limits.owners]\nalice = ["alice"]\nbob = ["work"]\n[tree]\nmode = "multi"\n'
+        cfg, r = self.reader(extra, "bob")
+        self.assertEqual(self.mine(r), {"one": False, "two": True})
+
+    def test_single_mode_owner_makes_every_session_that_owners(self):
+        extra = '\n[tree]\nmode = "single"\nowner = "carol"\n'
+        cfg, r = self.reader(extra, "carol")
+        self.assertEqual(webview.owner_setup(cfg), (True, frozenset({"carol"})))
+        self.assertEqual(self.mine(r), {"one": True, "two": True})
+        cfg, r = self.reader(extra, "")
+        self.assertEqual(self.mine(r), {"one": False, "two": False})
+
+    def test_tree_json_owner_counts_and_an_unreadable_tree_json_fails_closed(self):
+        cfg, r = self.reader("", "x", tree_json={"version": 1, "sessions": {}})
+        cfg2, _ = self.reader("", "x", tree_json="not a tree")
+        self.assertEqual(webview.owner_setup(cfg2)[0], True)
+        self.assertTrue(webview.owner_problem(cfg2, ""))
+
+    def test_start_is_refused_without_or_with_an_unknown_as(self):
+        extra = '\n[limits.owners]\nalice = ["alice"]\n'
+        cfg, _ = self.reader(extra, "")
+        self.assertIn("--as", webview.owner_problem(cfg, ""))
+        self.assertIn("不是已知", webview.owner_problem(cfg, "mallory"))
+        self.assertEqual(webview.owner_problem(cfg, "alice"), "")
+        lines = []
+        self.assertEqual(webcmd.cmd_web(cfg, FakeRunner(), lines.append, owner=None, serve=False), 2)
+        self.assertTrue(any("--as" in line for line in lines))
+        self.assertEqual(webcmd.cmd_web(cfg, FakeRunner(), lines.append, owner="mallory", serve=False), 2)
+        server, auth, url = webcmd.cmd_web(cfg, FakeRunner(), lines.append, owner="alice", serve=False)
+        server.server_close()
 
 
 class XssTest(unittest.TestCase):

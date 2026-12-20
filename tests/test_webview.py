@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -42,19 +43,37 @@ def build(tmp, owners=True):
 
 
 class ReadOnlyRunTest(unittest.TestCase):
-    def test_refuses_writes(self):
+    REFUSED = (["tmux", "send-keys", "-t", "x", "a"], ["tmux", "-L", "s", "kill-session", "-t", "x"], ["tmux", "-u", "new-session"],
+               ["tmux", "-u", "list-panes", ";", "kill-server"], ["tmux", "-u", "list-panes", "\\;", "send-keys", "x"],
+               ["launchctl", "load", "x"], ["launchctl", "bootout", "x"], ["git", "pull"], ["git", "config", "--global", "a", "b"],
+               ["uv", "tool", "install", "x"], ["/usr/bin/sampan", "stop", "x"], ["sampan", "update"],
+               ["claude", "auth", "status", "--json"], ["codex", "remote-control", "start"], ["sysctl", "-w", "a=1"],
+               ["security", "find-generic-password", "-w", "-s", "x"], ["tmutil", "addexclusion", "x"], ["rm", "-rf", "x"],
+               ["open", "http://x"])
+    ALLOWED = (["tmux", "-u", "list-panes", "-a"], ["tmux", "-L", "s", "capture-pane", "-p"], ["tmux", "-V"], ["ps", "-A"],
+               ["uv", "tool", "dir"], ["git", "config", "--list", "-z"], ["claude", "--version"],
+               ["launchctl", "print", "gui/501/x"], ["codex", "app-server", "daemon", "version"], ["sysctl", "-n", "hw.ncpu"],
+               ["vm_stat"], ["security", "find-generic-password", "-s", "x"], ["tmutil", "isexcluded", "x"], ["/usr/sbin/lsof", "-p", "1"],
+               ["tmux", "-u", "list-panes", ";", "list-sessions"], ["sampan", "--version"])
+
+    def test_refuses_what_is_not_a_read(self):
         run = webview.read_only_run(FakeRunner())
-        for argv in (["tmux", "send-keys", "-t", "x", "a"], ["tmux", "-L", "s", "kill-session", "-t", "x"],
-                     ["tmux", "-u", "new-session"], ["launchctl", "load", "x"], ["git", "pull"], ["uv", "tool", "install", "x"],
-                     ["/usr/bin/sampan", "stop", "x"]):
+        for argv in self.REFUSED:
             with self.assertRaises(webview.WriteRefused, msg=argv):
                 run(argv)
 
     def test_allows_reads(self):
         run = webview.read_only_run(FakeRunner())
-        for argv in (["tmux", "-u", "list-panes", "-a"], ["tmux", "-L", "s", "capture-pane", "-p"], ["tmux", "-V"],
-                     ["ps", "-A"], ["uv", "tool", "dir"], ["git", "config", "--list", "-z"], ["claude", "--version"]):
+        for argv in self.ALLOWED:
             run(argv)
+
+    def test_soft_mode_answers_126_and_keeps_the_list(self):
+        seen = []
+        inner = FakeRunner()
+        run = webview.read_only_run(inner, soft=seen)
+        self.assertEqual(run(["claude", "auth", "status"]).returncode, 126)
+        self.assertEqual(len(seen), 1)
+        self.assertFalse(inner.calls)
 
 
 class ReaderTest(unittest.TestCase):
@@ -116,8 +135,10 @@ class NoWriteTest(unittest.TestCase):
         before = state_files(self.tmp)
         with mock.patch("sampan.dispatch.transaction", boom), mock.patch("sampan.lights.mark_seen", boom), \
                 mock.patch("sampan.migrate.ensure", boom), mock.patch("sampan.update.write_cache", boom), \
-                mock.patch("sampan.fsutil.atomic_write", boom), mock.patch("sampan.resources._write_state", boom), \
-                mock.patch("sampan.machine._write", boom):
+                mock.patch("sampan.resources._write_state", boom), mock.patch("sampan.machine._write", boom), \
+                mock.patch.multiple("sampan.lights", atomic_write=boom, create=True), \
+                mock.patch("sampan.update.atomic_write", boom), mock.patch("sampan.folders.atomic_write", boom, create=True), \
+                mock.patch("sampan.resources.fsutil.atomic_write", boom, create=True):
             r.overview()
             r.session("mine")
             r.snapshot("mine")
@@ -127,34 +148,72 @@ class NoWriteTest(unittest.TestCase):
         self.assertEqual(state_files(self.tmp), before)
 
 
+SERVE = "/u/.local/share/uv/tools/sampan/bin/python3 /u/.local/bin/sampan mcp serve"
+OLD, NEW = "Mon Nov 30 10:00:00 2026", "Wed Dec 16 10:00:00 2026"
+INSTALLED = datetime(2026, 12, 10, 12, 0, 0).timestamp()
+
+
 class McpStateTest(unittest.TestCase):
     def setUp(self):
         self.cfg, self.run = build(Path(tempfile.mkdtemp()))
 
-    def state(self, stale, have):
-        r = webview.Reader(self.cfg, self.run, owner="alice", installed_at=lambda: 1.0)
-        with mock.patch("sampan.update.stale_sampan_processes", return_value=stale), \
-                mock.patch("sampan.doctor.mcp_serve_states", return_value=have):
-            return {s["name"]: s["mcp_state"] for s in r.overview()["sessions"]}
+    def world(self, extra, starts, installed=INSTALLED):
+        """mine: pane 100 -> claude 200 -> the extra processes (pid, ppid, comm, args); starts: {pid: lstart text}."""
+        procs = [ps_line(100, 1, "-zsh", "-zsh"), ps_line(101, 1, "-zsh", "-zsh"), ps_line(200, 100, "claude", "claude"),
+                 ps_line(201, 101, "claude", "claude"), *[ps_line(*p) for p in extra]]
+        self.run.on(["ps", "-A"], cp(out="\n".join(procs) + "\n"))
+        for pid, text in starts.items():
+            self.run.on(["ps", "-o", "lstart=", "-p", str(pid)], cp(out=text + "\n"))
+        return webview.Reader(self.cfg, self.run, owner="alice", installed_at=lambda: installed)
 
-    def test_states(self):
-        have = {"mine": "ok", "theirs": "ok"}
-        self.assertEqual(self.state([{"pid": 1, "command": "mcp serve", "where": "mine"}], have),
-                         {"mine": "stale", "theirs": "current", "down": ""})
-        # an old screen or send in the pane does not make the session stale
-        old = [{"pid": 1, "command": "send", "where": "mine"}, {"pid": 2, "command": "（畫面）", "where": "mine"}]
-        self.assertEqual(self.state(old, have)["mine"], "current")
-        self.assertEqual(self.state([], {"mine": "none", "theirs": "ok"})["mine"], "none")
-        self.assertEqual(self.state([], {"mine": "unknown", "theirs": "ok"})["mine"], "unknown")
-        self.assertEqual(self.state(None, have)["mine"], "unknown")  # install time unknown is not "none"
+    def state(self, reader, name="mine"):
+        s = {x["name"]: x for x in reader.overview()["sessions"]}[name]
+        return s["mcp_state"], s["mcp_started"]
 
-    def test_heartbeats_are_never_read(self):
-        boom = mock.Mock(side_effect=AssertionError("the page read heartbeats"))
-        r = webview.Reader(self.cfg, self.run, owner="alice", installed_at=lambda: 1.0)
-        with mock.patch("sampan.heartbeat.valid", boom), mock.patch("sampan.heartbeat.beat", boom):
-            r.overview()
+    def test_old_server_is_stale(self):
+        r = self.world([(300, 200, "python3", SERVE)], {300: OLD})
+        self.assertEqual(self.state(r), ("stale", "2026-11-30T10:00:00"))
+
+    def test_old_and_new_server_in_one_session_the_latest_counts(self):
+        r = self.world([(300, 200, "python3", SERVE), (301, 200, "python3", SERVE)], {300: OLD, 301: NEW})
+        self.assertEqual(self.state(r), ("current", "2026-12-16T10:00:00"))
+
+    def test_old_screen_or_send_in_the_pane_is_not_a_server(self):
+        other = "/u/.local/share/uv/tools/sampan/bin/python3 /u/.local/bin/sampan"
+        r = self.world([(300, 200, "python3", other), (301, 200, "python3", other + " send a b"), (302, 200, "python3", SERVE)],
+                       {300: OLD, 301: OLD, 302: NEW})
+        self.assertEqual(self.state(r)[0], "current")
+
+    def test_none_unknown(self):
+        self.assertEqual(self.state(self.world([], {}))[0], "none")
+        self.assertEqual(self.state(self.world([(300, 200, "python3", SERVE)], {300: OLD}, installed=None))[0], "unknown")
+        # a server whose start time ps cannot give
+        r = self.world([(300, 200, "python3", SERVE)], {})
+        self.run.on(["ps", "-o", "lstart=", "-p", "300"], cp(out="", rc=2))
+        self.assertEqual(self.state(r)[0], "unknown")
+
+    def test_not_running_has_no_state(self):
+        self.assertEqual(self.state(self.world([], {}), "down"), ("", None))
+
+    def test_heartbeat_table_failing_changes_nothing(self):
+        """The page never reads the heartbeats: every sqlite read of the inboxes table raises, and the pages still answer."""
+        from sampan import store
+        self.cfg.state_dir.mkdir(parents=True, exist_ok=True)
+        store.connect(self.cfg.state_dir, create=True).close()
+        r = self.world([(300, 200, "python3", SERVE)], {300: NEW})
+        real = sqlite3.connect
+
+        def connect(*a, **k):
+            conn = real(*a, **k)
+            conn.set_authorizer(lambda action, a1, a2, db, src: sqlite3.SQLITE_DENY if a1 == "inboxes" else sqlite3.SQLITE_OK)
+            return conn
+        with mock.patch("sqlite3.connect", connect):
+            with self.assertRaises(sqlite3.DatabaseError):  # the trap works: a read of inboxes would fail
+                store.connect(self.cfg.state_dir).execute("SELECT * FROM inboxes").fetchall()
+            self.assertEqual(self.state(r)[0], "current")
             r.settings()
             r.diagnostics()
+            r.dispatches()
 
 
 class DoctorSplitTest(unittest.TestCase):

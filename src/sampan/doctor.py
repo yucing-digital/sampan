@@ -167,8 +167,10 @@ def _scoped(cfg, p, st):
     return out
 
 
-def _auth(cfg, run):
+def _auth(cfg, run, offline=False):
     out = []
+    if offline:  # `claude auth status` may refresh the login over the network: the web page does not ask it
+        return [Check("info", "登入狀態：離線讀取，未檢查（sampan doctor 會查）")]
     for p in _present(cfg):
         r = run(["claude", "auth", "status", "--json"], env=p.env(os.environ))
         try:
@@ -1239,7 +1241,7 @@ def run_checks(cfg, run, *, now, uid, sampan_path=None, proc_root=PROC_ROOT, whi
         if private:
             update_mod.write_cache(cfg.state_dir, probe[0], now, update_mod.repo(env))
         latest_fn = latest_fn or ((lambda: probe[0]) if private else (lambda: update_mod.check(cfg.state_dir, run=asker)[0]))
-    return (_version(current, latest_fn) + _source(cfg, run, probe, env, run) + _deps(cfg, which, env, platform) + _claude_versions(cfg, run) + _profile_dirs(cfg) + _owners(cfg, uid) + _plugins(cfg) + _auth(cfg, run) + _two_logins(cfg, run, platform) + _stale(cfg, run)
+    return (_version(current, latest_fn) + _source(cfg, run, probe, env, run) + _deps(cfg, which, env, platform) + _claude_versions(cfg, run) + _profile_dirs(cfg) + _owners(cfg, uid) + _plugins(cfg) + _auth(cfg, run, offline) + _two_logins(cfg, run, platform) + _stale(cfg, run)
             + _hooks(cfg) + _statusline(cfg, now) + _codex(cfg) + _codex_registered(cfg, run) + _codex_daemon(cfg, run, daemon_fn) + _mcp(cfg) + _detach_key(cfg, run) + _tmux_conf(cfg, run) + _multi_agent(cfg, run, proc_root) + _action_log(cfg) + _data_format(cfg)
             + _profile_mismatch(cfg, run, rows_fn)
             + _lifecycle(cfg, run, rows_fn)

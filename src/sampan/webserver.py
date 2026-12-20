@@ -29,6 +29,8 @@ KEY_HEADER = "X-Sampan-Key"
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "[::1]")
 MAX_BODY = 4096
 MAX_PARALLEL = 6
+MAX_CACHE = 64
+MAX_NAME = 100
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
@@ -101,9 +103,10 @@ class Auth:
         with self.lock:
             if self.dead or self.key is None or not isinstance(given, str):
                 return False
-            if self.clock() - self.last > IDLE_S:
+            if self.clock() - self.last > IDLE_S:  # the service ends: the token is not usable again either
+                self.dead = True
                 self.key = None
-                self.say("閒置超過 30 分鐘：密鑰作廢。重新執行 sampan web 取得新網址。")
+                self.say("閒置超過 30 分鐘：服務已失效、密鑰作廢。請重新執行 sampan web 取得新網址。")
                 return False
             ok = hmac.compare_digest(given.encode(), self.key.encode())
             if ok:
@@ -128,10 +131,18 @@ class Pages:
         self.reader, self.auth = reader, auth
         self.ttl, self.clock = ttl, clock
         self.cache = {}
+        self.locks = {}
         self.lock = threading.Lock()
 
     def _cached(self, key, fn):
-        with self.lock:  # one reader at a time: the tabs share one answer for ttl seconds
+        kind = key[0] if isinstance(key, tuple) else key  # one lock per kind: a slow diagnostics page does not hold up the overview
+        with self.lock:
+            lock = self.locks.setdefault(kind, threading.Lock())
+            if len(self.cache) > MAX_CACHE:  # session names come from the address: the cache must not grow with them
+                oldest = sorted(self.cache, key=lambda k: self.cache[k][0])[:MAX_CACHE // 2]
+                for k in oldest:
+                    del self.cache[k]
+        with lock:
             hit = self.cache.get(key)
             if hit and self.clock() - hit[0] < self.ttl:
                 return hit[1]
@@ -166,11 +177,16 @@ class Pages:
         return self._json(self._cached("overview", self.reader.overview))
 
     def session(self, args, **_):
+        if len(args[0]) > MAX_NAME:
+            return self._json({"error": "no such session"}, 404)
         got = self._cached(("session", args[0]), lambda: self.reader.session(args[0]))
         return self._json(got, 404) if got is None else self._json(got)
 
     def snapshot(self, args, **_):
-        text, why = self.reader.snapshot(args[0])
+        try:
+            text, why = self.reader.snapshot(args[0])
+        except Exception as e:  # noqa: BLE001
+            return self._json({"error": f"{type(e).__name__}"}, 500)
         if why == "no-session":
             return self._json({"error": "no such session"}, 404)
         if why == "not-yours":
@@ -183,7 +199,10 @@ class Pages:
         return self._json(self._cached("dispatches", self.reader.dispatches))
 
     def dispatch(self, args, **_):
-        got = self.reader.dispatch(args[0])
+        try:
+            got = self.reader.dispatch(args[0])
+        except Exception as e:  # noqa: BLE001
+            return self._json({"error": f"{type(e).__name__}"}, 500)
         return self._json({"error": "no such dispatch"}, 404) if got is None else self._json(got)
 
     def settings(self, **_):
@@ -223,6 +242,9 @@ def make_handler(pages, auth, *, parallel=None):
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)
+
+        def send_error(self, code, message=None, explain=None):  # the library's own answers (a bad request line…) carry the headers too
+            self._text(code, message or "error")
 
         def _text(self, status, text, extra=()):
             self._send(status, "text/plain; charset=utf-8", text.encode(), extra)
@@ -272,7 +294,10 @@ def make_handler(pages, auth, *, parallel=None):
                 return self._text(503, "busy", [("Retry-After", "2")])
             try:
                 source = f"{self.client_address[0]}:{self.client_address[1]}"
-                status, ctype, data = getattr(pages, route.handler)(args=m.groups(), body=body, source=source)
+                try:
+                    status, ctype, data = getattr(pages, route.handler)(args=m.groups(), body=body, source=source)
+                except Exception as e:  # noqa: BLE001  never a dropped connection or a traceback on the terminal
+                    status, ctype, data = Pages._json({"error": f"{type(e).__name__}"}, 500)
             finally:
                 parallel.release()
             self._send(status, ctype, data)
@@ -294,4 +319,5 @@ def create(reader, *, port=0, say=print, clock=time.monotonic):
     auth = Auth(say=say, clock=clock)
     pages = Pages(reader, auth, clock=clock)
     server = WebServer(("127.0.0.1", port), make_handler(pages, auth))
+    server.pages = pages
     return server, auth

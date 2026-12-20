@@ -13,11 +13,12 @@ Nothing here reads `inboxes` (heartbeats): the question "does this session have 
 process table (`doctor.mcp_serve_states`, `update.stale_sampan_processes`), so the page is the same whether the
 heartbeat exists or not.
 """
+import subprocess
 import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import ctxguard, ctxstore, dispatch, doctor, folders, limits, resources, tree, wakeswitch
+from . import ctxguard, ctxstore, dispatch, doctor, folders, limits, procs, resources, tree, wakeswitch
 from . import update as update_mod
 from .clock import parse_iso
 from .lights import light, load_seen, replied_at
@@ -33,36 +34,81 @@ TEXT_PREVIEW = 200
 # the only tmux sub-commands the page may run: they read
 _TMUX_READS = frozenset({"list-sessions", "list-panes", "list-clients", "list-windows", "show-options", "show-environment",
                          "display-message", "capture-pane", "has-session", "show-messages", "list-keys", "list-buffers", "-V"})
-_REFUSED = frozenset({"launchctl", "systemctl", "uv", "osascript", "kill", "pkill", "rm", "mv", "cp", "sampan", "codex"})
+# programs that only read, whatever their arguments
+_READ_PROGRAMS = frozenset({"ps", "vm_stat", "sw_vers", "uname", "lsof"})
 
 
 class WriteRefused(Exception):
-    """The page tried to start a command that is not a plain read."""
+    """The page tried to start a command that is not on the list of reads."""
 
 
-def read_only_run(run):
-    """`run`, except that a command that is not a read raises WriteRefused before it is started."""
+def _tmux_segments(argv):
+    """The sub-command of every `;`-separated segment of a tmux command line (flags and their values skipped)."""
+    out, first, i = [], True, 1
+    seg_start = True
+    while i < len(argv):
+        a = argv[i]
+        if a == ";" or a.endswith(r"\;"):
+            seg_start = True
+            i += 1
+            continue
+        if seg_start:
+            if first and a in ("-L", "-S", "-f"):
+                i += 2
+                continue
+            if a.startswith("-") and a != "-V":
+                i += 1
+                continue
+            out.append(a)
+            seg_start = False
+            first = False
+        i += 1
+    return out
+
+
+def is_read(args):
+    """Whether this command line is on the list of reads (the list is what doctor, status and the dispatch store actually
+    run; anything else, a new command included, is refused until someone adds it here)."""
+    argv = [str(a) for a in args]
+    if not argv:
+        return False
+    prog, rest = Path(argv[0]).name, argv[1:]
+    if prog == "tmux":
+        segs = _tmux_segments(argv)
+        return bool(segs) and all(s in _TMUX_READS for s in segs)
+    if prog in _READ_PROGRAMS:
+        return True
+    if prog == "sysctl":
+        return all(not a.startswith("-") or a == "-n" for a in rest) and not any("=" in a for a in rest)
+    if prog == "tmutil":
+        return rest[:1] == ["isexcluded"]
+    if prog == "security":
+        return rest[:1] == ["find-generic-password"] and not {"-w", "-g"} & set(rest)
+    if prog == "claude":
+        return rest == ["--version"]
+    if prog == "uv":
+        return rest in (["tool", "dir"], ["--version"])
+    if prog == "git":
+        return rest[:2] == ["config", "--list"]
+    if prog == "launchctl":
+        return rest[:1] == ["print"]
+    if prog == "codex":
+        return rest == ["app-server", "daemon", "version"]
+    if prog == "sampan":
+        return rest == ["--version"]
+    return False
+
+
+def read_only_run(run, *, soft=None):
+    """`run`, except that a command that is not on the list of reads raises WriteRefused before it is started. soft: a list;
+    then the refused command line is appended to it and answered with exit code 126 instead (the diagnostics page counts it as
+    not checked, it does not break the page)."""
     def guarded(args, **kw):
-        argv = [str(a) for a in args]
-        prog = Path(argv[0]).name if argv else ""
-        if prog == "tmux":
-            sub, i = "", 1
-            while i < len(argv):  # -L / -S / -f take a value; other leading words that start with - are flags
-                if argv[i] in ("-L", "-S", "-f"):
-                    i += 2
-                elif argv[i].startswith("-") and argv[i] != "-V":
-                    i += 1
-                else:
-                    sub = argv[i]
-                    break
-            if sub not in _TMUX_READS:
-                raise WriteRefused(f"tmux {sub}")
-        elif prog == "uv" and argv[1:] in (["tool", "dir"], ["--version"]):
-            pass
-        elif prog in _REFUSED:
-            raise WriteRefused(prog)
-        elif prog == "git" and not (len(argv) > 2 and argv[1] == "config" and argv[2] == "--list"):
-            raise WriteRefused("git " + (argv[1] if len(argv) > 1 else ""))
+        if not is_read(args):
+            if soft is not None:
+                soft.append(" ".join(str(a) for a in args)[:80])
+                return subprocess.CompletedProcess(list(args), 126, "", "refused: the web page only reads")
+            raise WriteRefused(" ".join(str(a) for a in args)[:80])
         return run(args, **kw)
     return guarded
 
@@ -83,12 +129,43 @@ def _read_snapshot(cfg, run, now):
         "ram", "swap_used", "swap_total", "compressed", "level", "load5", "cores", "swapouts", "boot")}), lim
 
 
+def owner_setup(cfg):
+    """(is there any idea of owners, the owner names known): [limits.owners], [tree] owner and the owners in tree.json. A
+    tree.json that cannot be read counts as an idea of owners with no names (fail closed)."""
+    names = {n for n, _ in cfg.limits.owners}
+    if getattr(cfg.tree, "owner", ""):
+        names.add(cfg.tree.owner)
+    concept = bool(names)
+    try:
+        for e in tree.load(cfg.state_dir).entries.values():
+            if e.owner:
+                names.add(e.owner)
+                concept = True
+    except tree.TreeError:
+        concept = True
+    return concept, frozenset(names)
+
+
+def owner_problem(cfg, owner):
+    """Why `sampan web --as owner` may not start, or "": with owners configured, --as is required and must be one of them."""
+    concept, known = owner_setup(cfg)
+    if not concept:
+        return ""
+    if not owner:
+        return "這台機器的設定有 owner（[limits.owners]、[tree] owner 或 tree.json），要用 --as <owner> 說你是誰：" + (
+            "、".join(sorted(known)) or "（名單讀不到）")
+    if owner not in known:
+        return f"--as {owner} 不是已知的 owner（" + ("、".join(sorted(known)) or "沒有") + "）"
+    return ""
+
+
 class Reader:
     """One page load's view of the machine. `owner` is who the person at the browser says they are (`sampan web --as`);
     it is not proof of anything (docs/en/web.md): it only decides which sessions are "mine"."""
 
     def __init__(self, cfg, run, *, owner="", now_fn=None, installed_at=None, started_version=""):
         self.cfg = cfg
+        self.raw_run = run
         self.run = read_only_run(run)
         self.owner = owner
         self.now_fn = now_fn or (lambda: datetime.now(timezone.utc))
@@ -110,21 +187,40 @@ class Reader:
             return [], str(e)
 
     def _mcp_states(self, rows):
-        """{session: "stale" | "current" | "none" | "unknown"} for the running Claude sessions (plan §5): only a
-        `mcp serve` older than the installed package makes a session stale; a stale `sampan send` or screen does not."""
+        """{session: (state, started)} for the running Claude sessions (plan §5), read from the process table: of the
+        `sampan mcp serve` processes under the session's pane the latest start counts. "stale" when that one started before
+        the installed package was written, "current" when it did not, "none" when there is no such process, "unknown" when
+        the install time, ps or tmux cannot be read, or a start time or a command line cannot. An old `sampan send` or
+        screen in the pane is not a `mcp serve` and counts for nothing."""
         names = [r.name for r in rows if r.state == State.RUNNING and r.agent == "claude" and r.id]
         if not names:
             return {}
-        stale = update_mod.stale_sampan_processes(self.run, installed_at=self.installed_at)
-        have = doctor.mcp_serve_states(self.run, names, _start_of(self.run))
+        at = self.installed_at() if callable(self.installed_at) else self.installed_at
+        table, panes = procs.list_procs(self.run), Tmux(self.run).panes()
+        if at is None or not table or panes is None:
+            return {n: ("unknown", None) for n in names}
+        cutoff = datetime.fromtimestamp(int(at))
+        servers, unsure = [], []
+        for p in table.values():
+            if p.zombie:
+                continue
+            if (update_mod.sampan_command(p.args) or [])[:2] == ["mcp", "serve"]:
+                servers.append(p)
+            elif update_mod._SERVE.search(p.args):
+                unsure.append(p)
         out = {}
         for n in names:
-            if stale is None or have.get(n) == "unknown":
-                out[n] = "unknown"
-            elif any(p["command"] == "mcp serve" and p["where"] == n for p in stale):
-                out[n] = "stale"
+            roots = [pane.pane_pid for pane in panes if pane.session == n]
+            mine = [p for p in servers if any(procs.is_descendant(table, p.pid, r) for r in roots)]
+            doubt = [p for p in unsure if any(procs.is_descendant(table, p.pid, r) for r in roots)]
+            started = [t for t in (procs.start_time(p.pid, self.run) for p in mine) if t is not None]
+            if started:
+                latest = max(started, key=datetime.fromisoformat)
+                out[n] = ("stale" if datetime.fromisoformat(latest) < cutoff else "current", latest)
+            elif mine or doubt:
+                out[n] = ("unknown", None)
             else:
-                out[n] = {"ok": "current", "none": "none"}.get(have.get(n), "unknown")
+                out[n] = ("none", None)
         return out
 
     def owner_of(self, view, reg_row, row):
@@ -132,8 +228,12 @@ class Reader:
             return view.owner(reg_row.id)[0]
         return self.cfg.limits.owner_of(row.profile)
 
-    def is_mine(self, owner):
-        return owner == self.owner
+    def is_mine(self, owner, concept):
+        """Fails closed: only a configuration with no idea of owners at all makes every session the viewer's own; with one, a
+        session is the viewer's when both name the same owner, and an empty name is nobody's."""
+        if not concept:
+            return True
+        return bool(self.owner) and owner == self.owner
 
     # ---- the pages -------------------------------------------------------------------------------------------------
 
@@ -163,6 +263,7 @@ class Reader:
             if d.state in ("queued", "sent"):
                 pending[d.to_name] = pending.get(d.to_name, 0) + 1
         mcp = self._mcp_states(rows)
+        concept, _known = owner_setup(self.cfg)
         sessions = []
         for r in rows:
             rr = reg.get(r.name)
@@ -179,9 +280,9 @@ class Reader:
                 "activity": r.agent_status, "last": _iso(r.last), "light": lt,
                 "context": {"tokens": r.tokens, "window": r.context_window, "warn": r.tokens is not None and r.tokens >= warn_at,
                             "limit": limit, "limit_from": source},
-                "owner": owner, "mine": self.is_mine(owner), "parent": parent,
+                "owner": owner, "mine": self.is_mine(owner, concept), "parent": parent,
                 "wake": wakeswitch.mark(wakes.get(r.id)) if r.id else "",
-                "mcp_state": mcp.get(r.name, ""), "inbox_pending": pending.get(r.name, 0),
+                "mcp_state": mcp.get(r.name, ("", None))[0], "mcp_started": mcp.get(r.name, ("", None))[1], "inbox_pending": pending.get(r.name, 0),
             })
         counts = {k: sum(1 for s in sessions if s["light"] == k) for k in ("執行中", "等人", "待看", "閒置")}
         out = {"now": _iso(now), "machine": self._machine(), "sessions": sessions, "counts": counts,
@@ -275,18 +376,17 @@ class Reader:
 
     def diagnostics(self):
         now = self.now_fn()
-        checks = doctor.run_checks(self.cfg, self.run, now=now, uid=_uid(), offline=True)
+        refused = []
+        run = read_only_run(self.raw_run, soft=refused)
+        checks = doctor.run_checks(self.cfg, run, now=now, uid=_uid(), offline=True)
+        if refused:
+            checks.append(doctor.Check("info", f"離線讀取時有 {len(refused)} 個檢查沒做（指令不在唯讀清單）", "；".join(sorted(set(refused)))))
         return {"checks": doctor.as_json(checks), "at": _iso(now)}
 
 
 def _uid():
     import os
     return os.getuid()
-
-
-def _start_of(run):
-    from . import procs
-    return lambda pid: procs.start_time(pid, run)
 
 
 def parse_time(text):
