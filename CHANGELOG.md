@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.39.5] - 2026-12-20
+
 **Upgrading**: nothing new to do; `TREE_RULES` is unchanged, so no new `sampan tree enable`. Only what is read changed: the heartbeat writer is as before, so a `sampan mcp serve` still running 0.39.4 or older needs no restart.
 
 ### Changed
