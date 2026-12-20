@@ -251,6 +251,31 @@ class RcResetTest(unittest.TestCase):
         self.assertIsNone(self.reset(tmux))
         self.assertEqual(tmux.sent, HAPPY_KEYS)
 
+    def test_v352_echo_without_the_command_is_a_reconnect(self):
+        # Claude Code 2.1.352 echoes the reconnect as "❯ <name>", not "❯ /remote-control <name>"
+        done = RECONNECTED.replace(f"/remote-control {ALIAS}", ALIAS)
+        tmux = FakeTmux(ACTIVE, [MENU_CONTINUE, MENU_QR, MENU_DISCONNECT, DISCONNECTED, done])
+        self.assertIsNone(self.reset(tmux))
+        self.assertEqual(tmux.sent, HAPPY_KEYS)
+
+    def test_v352_echo_of_another_name_is_not_a_reconnect(self):
+        other = RECONNECTED.replace(f"/remote-control {ALIAS}", "別的名字")
+        tmux = FakeTmux(ACTIVE, [MENU_CONTINUE, MENU_QR, MENU_DISCONNECT, DISCONNECTED, other])
+        self.assertEqual(self.reset(tmux, wait=2), "重新連線沒確認")
+
+    def test_session_file_confirms_a_reconnect_the_screen_does_not_show(self):
+        # no echo the screen reader knows: the file says the bridge is connected again under the alias
+        tmux = FakeTmux(ACTIVE, [MENU_CONTINUE, MENU_QR, MENU_DISCONNECT, DISCONNECTED, DISCONNECTED])
+        def peek():  # the bridge is down until the alias has been typed
+            typed = any(k[0] == f"/remote-control {ALIAS}" for k in tmux.sent)
+            return SessionInfo("session_X" if typed else "", ALIAS, 1, 2)
+        self.assertIsNone(rc_rename(tmux, "%1", ALIAS, sleep=self.sleep, peek=peek))
+
+    def test_session_file_with_the_bridge_down_does_not_confirm(self):
+        tmux = FakeTmux(ACTIVE, [MENU_CONTINUE, MENU_QR, MENU_DISCONNECT, DISCONNECTED, DISCONNECTED])
+        self.assertEqual(rc_rename(tmux, "%1", ALIAS, sleep=self.sleep, wait=2,
+                                   peek=lambda: SessionInfo("", ALIAS, 1, 2)), "重新連線沒確認")
+
     def test_old_active_in_scrollback_without_menu_escapes(self):
         # resumed: the old "is active" line passes step 1 before the new bridge is up; no menu → Escape, no Enter
         tmux = FakeTmux(OLD_RESET, [OLD_RESET])

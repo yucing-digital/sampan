@@ -111,20 +111,34 @@ def _disconnected(screen):
 
 
 def _reconnected(screen, alias):
-    """RC_ACTIVE after the last `❯ /remote-control <alias>` line (the alias may wrap onto the next lines), and that line
-    after our disconnect (the last `❯ /remote-control` and RC_DISCONNECTED): a resumed transcript may hold an earlier
-    reset under the same alias."""
+    """RC_ACTIVE after the typed alias, and that line after our disconnect (the last `❯ /remote-control` and
+    RC_DISCONNECTED): a resumed transcript may hold an earlier reset under the same alias. The typed line is
+    `❯ /remote-control <alias>` (Claude Code up to 2.1.332) or `❯ <alias>` (2.1.352 echoes only the name); the alias may
+    wrap onto the next lines."""
     lines = _plain(screen)
-    cmd = _last(lines, lambda ln: ln.strip().startswith(f"❯ {RC_COMMAND} "))
     marks = (_last(lines, lambda ln: ln.strip() == f"❯ {RC_COMMAND}"), _last(lines, lambda ln: RC_DISCONNECTED in ln))
     ours = max((i for i in marks if i is not None), default=-1)
-    if cmd is None or cmd < ours:
-        return False
-    active = next((i for i in range(cmd + 1, len(lines)) if RC_ACTIVE in lines[i]), None)
-    if active is None:
-        return False
-    typed = " ".join(lines[cmd:active]).strip()[len(f"❯ {RC_COMMAND} "):]
-    return "".join(typed.split()) == "".join(alias.split())
+    want = "".join(alias.split())
+    for cmd in range(len(lines) - 1, ours, -1):
+        if not lines[cmd].strip().startswith("❯ "):
+            continue
+        active = next((i for i in range(cmd + 1, len(lines)) if RC_ACTIVE in lines[i]), None)
+        if active is None:
+            continue
+        typed = " ".join(lines[cmd:active]).strip()[len("❯ "):].strip()
+        if typed.startswith(f"{RC_COMMAND} "):
+            typed = typed[len(RC_COMMAND) + 1:]
+        if "".join(typed.split()) == want:
+            return True
+    return False
+
+
+def _reconnect_confirmed(screen, info, alias):
+    """The reconnect after `/remote-control <alias>`: the screen shows it (`_reconnected`), or the session file does: the
+    bridge is connected again and the name is the alias. The file is what 2.1.352 needs when the echo differs."""
+    if info is not None and info.bridge != "" and info.name == alias:
+        return True
+    return _reconnected(screen, alias)
 
 
 @dataclass(frozen=True)
@@ -292,7 +306,7 @@ def _rc_reset(tmux, pane, alias, *, sleep, wait, bridge, peek=None):
             tmux.send_keys(pane, "Escape")  # a menu or dialog may be open
         return "重新連線前輸入框不是空的"
     tmux.send_keys(pane, _tmux_literal(f"{RC_COMMAND} {alias}"), "Enter")
-    if _wait(tmux, pane, lambda s: _reconnected(s, alias), wait, sleep) is None:
+    if _wait(tmux, pane, lambda s: _reconnect_confirmed(s, peek() if peek is not None else None, alias), wait, sleep) is None:
         return "重新連線沒確認"
     return None
 

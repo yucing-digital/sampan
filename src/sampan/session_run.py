@@ -378,6 +378,8 @@ def _cmd_new(cfg, run, out, name, target, cwd, *, dry_run=False, sleep=time.slee
         send_line(tmux, pane, agent, cmd, sleep)
         out(f"▶ {name}（codex）已開啟，等 Codex 建立對話…")
     if not wait:
+        if agent == "codex":
+            _late_model_note(out, name, model)
         return 0
     trusted, waiting = [], []  # waiting: auto answered SKIP for a slow redraw, which is not a refusal
 

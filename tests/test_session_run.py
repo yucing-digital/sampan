@@ -308,6 +308,18 @@ class NewAndStateTest(Base):
         self.assertEqual(r.called(["tmux", "-u", "capture-pane"]), [])
         self.assertEqual(self.events, [["%50", "codex"], ["%50", "Enter"]])  # only the launch command, no key pressed on your behalf
 
+    def test_new_codex_without_wait_still_says_how_to_keep_the_model(self):
+        r = self.codex_runner(thread_after=99)
+        rc = cmd_new(self.cfg, r, self.msgs.append, "cx", "codex", str(self.cwd), sleep=lambda _s: None, wait=False,
+                     model="gpt-x")
+        self.assertEqual(rc, 0)
+        self.assertTrue(any("sampan model cx gpt-x" in m for m in self.msgs), self.msgs)
+
+    def test_new_codex_without_wait_and_no_model_says_nothing_about_a_model(self):
+        r = self.codex_runner(thread_after=99)
+        cmd_new(self.cfg, r, self.msgs.append, "cx", "codex", str(self.cwd), sleep=lambda _s: None, wait=False)
+        self.assertFalse(any("sampan model" in m for m in self.msgs))
+
     def test_new_codex_idle_at_composer_stops_waiting(self):
         # Codex only creates the conversation once the first prompt is sent: after waiting two seconds at the input box, stop waiting and leave it to a later sampan save to register
         r = self.codex_runner(thread_after=99)
