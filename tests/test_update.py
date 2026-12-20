@@ -20,6 +20,20 @@ def tags(*names):
     return cp(out="".join(f"{SHA}\trefs/tags/{n}\n" for n in names))
 
 
+class BootVersionTest(unittest.TestCase):
+    def test_it_is_the_version_the_process_started_with_not_the_one_installed_now(self):
+        import sampan
+        with mock.patch.object(sampan, "BOOT_VERSION", "0.39.2"), mock.patch.object(update, "current_version", return_value="0.39.3"):
+            self.assertEqual(update.boot_version(), "0.39.2")
+
+    def test_an_unknown_or_missing_boot_version_falls_back_to_the_installed_one(self):
+        import sampan
+        for boot in ("unknown", "", None):
+            with self.subTest(boot=boot), mock.patch.object(sampan, "BOOT_VERSION", boot), \
+                    mock.patch.object(update, "current_version", return_value="0.39.3"):
+                self.assertEqual(update.boot_version(), "0.39.3")
+
+
 class LatestTagTest(unittest.TestCase):
     def test_picks_highest_semver_ignoring_others(self):
         r = FakeRunner().on(["git", "ls-remote"], tags("v0.4.5", "v0.10.0", "v0.9.12", "latest", "v1.0.0-rc1",
@@ -771,7 +785,7 @@ class RestartNoticeTest(unittest.TestCase):
     def test_notice_text(self):
         self.assertEqual(update.restart_notice(["alpha-pm", "beta-dev"]),
                          ["這些 session 要重開才會用新版：alpha-pm、beta-dev（在 sampan 畫面按 S）。",
-                          "重開之前，它們用 sampan 送訊息會失敗；收件端會先用貼全文。"])
+                          "Claude 的 session 也可以不重開：在該 session 輸入 /mcp、選 sampan、Reconnect（不丟對話，只換 mcp serve；Codex 未測）。重開或重連之前，它們用 sampan 送訊息會失敗；收件端會先用貼全文。"])
         self.assertEqual(update.restart_notice([]), [])
 
     def test_after_update_notices_name_sessions_and_stale_codex_tables(self):
@@ -783,7 +797,7 @@ class RestartNoticeTest(unittest.TestCase):
         r = self.runner({202: "Thu Nov 13 08:10:00 2026"})
         lines = update.after_update_notices(r, cfg, installed_at=self.INSTALLED_AT)
         self.assertEqual(lines, ["這些 session 要重開才會用新版：alpha-pm（在 sampan 畫面按 S）。",
-                                 "重開之前，它們用 sampan 送訊息會失敗；收件端會先用貼全文。",
+                                 "Claude 的 session 也可以不重開：在該 session 輸入 /mcp、選 sampan、Reconnect（不丟對話，只換 mcp serve；Codex 未測）。重開或重連之前，它們用 sampan 送訊息會失敗；收件端會先用貼全文。",
                                  "Codex 的 sampan 工具表要更新：跑 sampan mcp install 補上"])
         from sampan import codex_approval
         (cfg.codex.home / "config.toml").write_text(codex_approval.with_prompt(old))
@@ -841,7 +855,7 @@ class PendingNoticeTest(unittest.TestCase):
         self.assertTrue(self.marker.exists())
         self.show(self.runner({202: "Thu Nov 13 08:10:00 2026"}))
         self.assertEqual(self.msgs, ["這些 session 要重開才會用新版：alpha-pm（在 sampan 畫面按 S）。",
-                                     "重開之前，它們用 sampan 送訊息會失敗；收件端會先用貼全文。"])
+                                     "Claude 的 session 也可以不重開：在該 session 輸入 /mcp、選 sampan、Reconnect（不丟對話，只換 mcp serve；Codex 未測）。重開或重連之前，它們用 sampan 送訊息會失敗；收件端會先用貼全文。"])
         self.assertFalse(self.marker.exists())
         self.show(FakeRunner(strict=True))  # no marker: nothing is looked at
         self.assertEqual(len(self.msgs), 2)

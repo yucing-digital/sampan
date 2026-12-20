@@ -114,7 +114,7 @@ def run_checks(cfg, rows, tr, run, *, now, installed_at=update.installed_at, ps=
         if rep.stale is None:
             rep.failures.append("查不出 sampan 套件的安裝時間，無法確認有沒有舊版的 sampan 行程")
         elif rep.stale:
-            rep.failures.append("還有舊版的 sampan 行程在跑（升版後每個 claude 的 mcp serve 都要重開，開著舊畫面也算）：" + stale_text(rep.stale))
+            rep.failures.append("還有舊版的 sampan 行程在跑（升版後每個 claude 的 mcp serve 都要換新：在該 session 輸入 /mcp、選 sampan、Reconnect，或重開它；hub serve、connect、開著的 sampan 畫面 /mcp 救不了，要各自重啟；Codex 未測）：" + stale_text(rep.stale))
         else:
             rep.passed.append("no_stale_processes")
     return rep

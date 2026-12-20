@@ -5,6 +5,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.39.4] - 2026-12-20
+
+**Upgrading**: nothing new to do; `TREE_RULES` is unchanged, so no new `sampan tree enable`. After an upgrade a Claude session can pick up the new `sampan mcp serve` without a restart: type `/mcp` in it, pick sampan and choose Reconnect (once per session).
+
+### Changed
+- **Upgrade notices name the `/mcp` Reconnect way**: the notice after `sampan update`, the "old sampan process still running" failure of `sampan tree enable` and the refusal of a process started before an upgrade now say that a Claude session can be saved with `/mcp` → sampan → Reconnect (tried with Claude Code 2.1.352: the stdio child is started again, the conversation stays, the inbox, heartbeat and caller identification work; once per session), and that `hub serve`, the `connect` daemon and an open sampan screen still have to be restarted each on its own. Codex was not tried. Docs in `usage`/`reference`/`tree` in both languages.
+- **The heartbeat records the version the process started with** (`update.boot_version()`, from `BOOT_VERSION`), not the one installed now: a `sampan mcp serve` that was not replaced after an upgrade no longer shows as the new version in `inboxes.version`. The MCP `initialize` answer's `serverInfo.version` does the same.
+
 ## [0.39.3] - 2026-12-20
 
 **Upgrading**: after the upgrade, open sessions, `hub serve` and the `connect` daemon still have to be restarted to use the tree tools (a process started before the upgrade is refused). The enable stamp of 0.39.2 or earlier has no tree rules version, so **the first stamp after upgrading to 0.39.3 is always invalid: run `sampan tree enable` once**; after that only a version that changed the tree rules asks again.

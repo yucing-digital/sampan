@@ -129,7 +129,7 @@ def old_process_problem(installed_at=update.installed_at):
     if not now_v or now_v == "unknown" or not boot_v or boot_v == "unknown":
         return OldProcess(f"讀不出 sampan 的版本，無法確認這個行程（{who}）是不是升版前開的")
     if now_v != boot_v:
-        return OldProcess(f"這個行程是升版前啟動的（{who}；啟動時 {boot_v}，現在 {now_v}；用的是舊規則），請重開它再用")
+        return OldProcess(f"這個行程是升版前啟動的（{who}；啟動時 {boot_v}，現在 {now_v}；用的是舊規則），請重開它再用（Claude 的 mcp serve 也可以在該 session 輸入 /mcp、選 sampan、Reconnect）")
     if update.clean_release(now_v) is None:
         at = installed_at() if callable(installed_at) else installed_at
         if at is None or getattr(sampan, "BOOT_INSTALLED_AT", None) is None:

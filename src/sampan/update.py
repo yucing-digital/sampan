@@ -171,6 +171,15 @@ def current_version():
         return "unknown"
 
 
+def boot_version():
+    """The version this process was started with (sampan/__init__.py records it at import), not the one installed now: after an
+    upgrade on disk a running process still has the old code. "unknown" (not installed as a package) falls back to
+    current_version()."""
+    import sampan
+    v = getattr(sampan, "BOOT_VERSION", None)
+    return v if v and v != "unknown" else current_version()
+
+
 def _run(args, *, env=None):
     """run with a timeout: timeout → rc 124, program not found → rc 127. stdin is not the terminal (git will not stop to ask for credentials)."""
     try:
@@ -407,7 +416,7 @@ def do_update(out, *, current, stream=_stream, run=_run, which=shutil.which, lat
 
 _SERVE = re.compile(r"(?:^|[\s/])sampan\s+mcp\s+serve(?:\s|$)")
 RESTART_NOTICE = ("這些 session 要重開才會用新版：{names}（在 sampan 畫面按 S）。",
-                  "重開之前，它們用 sampan 送訊息會失敗；收件端會先用貼全文。")
+                  "Claude 的 session 也可以不重開：在該 session 輸入 /mcp、選 sampan、Reconnect（不丟對話，只換 mcp serve；Codex 未測）。重開或重連之前，它們用 sampan 送訊息會失敗；收件端會先用貼全文。")
 CODEX_STALE = "Codex 的 sampan 工具表要更新：跑 sampan mcp install 補上"
 
 

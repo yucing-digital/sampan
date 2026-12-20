@@ -156,6 +156,12 @@ class ProtocolTest(Base):
                 self.assertEqual(r["capabilities"], {"tools": {}})
                 self.assertEqual(r["serverInfo"]["name"], "sampan")
 
+    def test_the_server_names_the_version_it_started_with_not_the_installed_one(self):
+        import sampan
+        with mock.patch.object(sampan, "BOOT_VERSION", "0.0.1"):
+            c = self.serve(Client([init(1)]))
+        self.assertEqual(c.response(1)["result"]["serverInfo"]["version"], "0.0.1")
+
     def test_tools_list_has_fourteen_tools_with_schemas(self):
         c = self.serve(Client([init(1), json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n",
                                req(2, "tools/list")]))
