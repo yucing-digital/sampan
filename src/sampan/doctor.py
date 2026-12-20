@@ -372,10 +372,10 @@ def _profile_mismatch(cfg, run, rows_fn):
     return out
 
 
-def _limits(cfg, run):
+def _limits(cfg, run, readonly=False):
     """Over the session limit, memory yellow / red (limits.py); nothing when all is well or nothing can be read."""
     from . import limits
-    return [Check(level, title, detail) for level, title, detail in limits.doctor_lines(cfg, run)]
+    return [Check(level, title, detail) for level, title, detail in limits.doctor_lines(cfg, run, readonly=readonly)]
 
 
 TRAIL_WINDOW = timedelta(minutes=5)  # a tree.json setting and the ok line in actions.log for it are written within this of each other
@@ -1245,7 +1245,7 @@ def run_checks(cfg, run, *, now, uid, sampan_path=None, proc_root=PROC_ROOT, whi
             + _hooks(cfg) + _statusline(cfg, now) + _codex(cfg) + _codex_registered(cfg, run) + _codex_daemon(cfg, run, daemon_fn) + _mcp(cfg) + _detach_key(cfg, run) + _tmux_conf(cfg, run) + _multi_agent(cfg, run, proc_root) + _action_log(cfg) + _data_format(cfg)
             + _profile_mismatch(cfg, run, rows_fn)
             + _lifecycle(cfg, run, rows_fn)
-            + _limits(cfg, run)
+            + _limits(cfg, run, offline)
             + _tree(cfg)
             + _notify(cfg, now)
             + _wake(cfg)

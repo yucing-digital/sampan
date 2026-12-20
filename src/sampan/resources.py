@@ -327,8 +327,9 @@ def classify(snap, limits, now=None):
 # --- the sampler -------------------------------------------------------------------------------------------------
 
 def snapshot(run, state_dir, limits, *, now=None, platform=None, proc_root="/proc", load=None, ncpu=None,
-             probe=False, sleep=time.sleep, clock=time.time):
-    """Read the machine once, compare with the previous sample, keep the state file fresh.
+             probe=False, sleep=time.sleep, clock=time.time, write=True):
+    """Read the machine once, compare with the previous sample, keep the state file fresh (write=False: do not; the local web
+    page only reads).
 
     probe=True (a CLI check): when there is no usable previous sample, and the compressor or swap is high, and nothing
     else already makes it red, take a second sample PROBE_S later and use the two. Never waits otherwise."""
@@ -358,11 +359,11 @@ def snapshot(run, state_dir, limits, *, now=None, platform=None, proc_root="/pro
         new_red = now
     snap = replace(snap, last_red_at=new_red)
     if snap.swapouts is not None:
-        if snap.rate is not None and snap.rate > limits.swapout_per_min / 2:
+        if write and snap.rate is not None and snap.rate > limits.swapout_per_min / 2:
             _note(state_dir, f"swap 寫出 {snap.rate:.0f} 頁／分，壓縮 {_pct(snap.compressor_pct)}、"
                              f"swap {_pct(snap.swap_pct)}、level {snap.level}")
         age = state_age(state_dir, now)
-        if new_red != red_at or age is None or age >= WRITE_EVERY:
+        if write and (new_red != red_at or age is None or age >= WRITE_EVERY):
             _write_state(state_dir, {"t": now, "swapouts": snap.swapouts, "boot": boot}, new_red, boot, now)
     return snap
 

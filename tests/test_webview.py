@@ -135,6 +135,24 @@ class NoWriteTest(unittest.TestCase):
         self.cfg, self.run = build(self.tmp)
         self.cfg.state_dir.mkdir(parents=True, exist_ok=True)
 
+    # a Linux-like reading (swap counters present), so the memory sample is taken on every machine: on Linux it used to keep
+    # resources.json fresh from the diagnostics page (limits.doctor_lines → resources.snapshot)
+    RAW = {"ram": 8 << 30, "swap_used": 0, "swap_total": 0, "compressed": 0, "level": 1, "load5": 0.1, "cores": 4,
+           "swapouts": 3918, "boot": 1797652601.0}
+
+    def test_the_memory_sample_is_not_kept_by_a_page(self):
+        from sampan import resources
+        r = webview.Reader(self.cfg, self.run, owner="alice", installed_at=lambda: 1.0)
+        before = state_files(self.tmp)
+        with mock.patch("sampan.resources.read_raw", return_value=dict(self.RAW)):
+            r.overview()
+            r.diagnostics()
+            resources.snapshot(self.run, self.cfg.state_dir, self.cfg.limits, write=False)
+        self.assertEqual(state_files(self.tmp), before)
+        with mock.patch("sampan.resources.read_raw", return_value=dict(self.RAW)):
+            resources.snapshot(self.run, self.cfg.state_dir, self.cfg.limits)
+        self.assertTrue((self.cfg.state_dir / "resources.json").exists(), "the normal sample still keeps its file")
+
     def test_every_page_writes_nothing(self):
         boom = mock.Mock(side_effect=AssertionError("a page wrote"))
         r = webview.Reader(self.cfg, self.run, owner="alice", installed_at=lambda: 1.0)
@@ -145,7 +163,9 @@ class NoWriteTest(unittest.TestCase):
                 mock.patch("sampan.lights.atomic_write", boom), \
                 mock.patch("sampan.update.atomic_write", boom), mock.patch("sampan.folders.atomic_write", boom), \
                 mock.patch("sampan.resources.fsutil.atomic_write", boom):
-            r.overview()
+            with mock.patch("sampan.resources.read_raw", return_value=dict(self.RAW)):
+                r.overview()
+                r.diagnostics()
             r.session("mine")
             r.snapshot("mine")
             r.dispatches()
@@ -220,7 +240,11 @@ class McpStateTest(unittest.TestCase):
             return conn
         with mock.patch("sqlite3.connect", connect):
             with self.assertRaises(sqlite3.DatabaseError):  # the trap works: a read of inboxes would fail
-                store.connect(self.cfg.state_dir).execute("SELECT * FROM inboxes").fetchall()
+                conn = store.connect(self.cfg.state_dir)
+                try:
+                    conn.execute("SELECT * FROM inboxes").fetchall()
+                finally:
+                    conn.close()  # an unclosed sqlite connection prints a ResourceWarning into whatever test runs when it is collected
             self.assertEqual(self.state(r)[0], "current")
             r.settings()
             r.diagnostics()

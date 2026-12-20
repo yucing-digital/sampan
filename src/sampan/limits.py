@@ -655,10 +655,12 @@ def report(cfg, run, *, procs=None, panes=None, rows=None, snap=None, now=None, 
                   show, lim.explicit, cnt, cfg.tree.explicit)
 
 
-def doctor_lines(cfg, run):
-    """(level, title, detail) for the doctor: over the limit, memory yellow or red; nothing when all is well."""
+def doctor_lines(cfg, run, *, readonly=False):
+    """(level, title, detail) for the doctor: over the limit, memory yellow or red; nothing when all is well. readonly: the
+    sample is taken but the state file (resources.json) is not kept fresh (the web page's diagnostics only read)."""
     try:
-        r = report(cfg, run)
+        snap = resources.snapshot(run, cfg.state_dir, cfg.limits, probe=False, write=False) if readonly else None
+        r = report(cfg, run, snap=snap)
     except Exception:  # noqa: BLE001  a reading that fails is not a finding
         return []
     out = []

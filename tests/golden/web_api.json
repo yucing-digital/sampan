@@ -25,7 +25,7 @@
    "items": {
     "compressor": "null",
     "level": "null",
-    "swap": "null"
+    "swap": "str"
    },
    "limit": "int",
    "load": "str",
@@ -38,9 +38,9 @@
     "cores": "int",
     "level": "null",
     "load5": "float",
-    "ram_bytes": "null",
-    "swap_total_bytes": "null",
-    "swap_used_bytes": "null",
+    "ram_bytes": "int",
+    "swap_total_bytes": "int",
+    "swap_used_bytes": "int",
     "swapout_rate": "null"
    },
    "running": "int",

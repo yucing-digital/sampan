@@ -130,18 +130,6 @@ def _iso(dt):
     return dt.astimezone(timezone.utc).isoformat(timespec="seconds") if dt else None
 
 
-def _read_snapshot(cfg, run, now):
-    """The resources snapshot as `resources.snapshot` takes it, without keeping the state file fresh (that writes)."""
-    lim = cfg.limits
-    raw = resources.read_raw(run)
-    samples, red_at, state_boot = resources._load_state(cfg.state_dir)
-    if raw.get("boot") is not None and state_boot is not None and raw["boot"] != state_boot:
-        samples, red_at = [], None
-    rate = resources.rate_since([dict(s) for s in samples], now, raw.get("boot"), raw.get("swapouts"))
-    return resources.Snapshot(at=now, rate=rate, last_red_at=red_at, **{k: raw.get(k) for k in (
-        "ram", "swap_used", "swap_total", "compressed", "level", "load5", "cores", "swapouts", "boot")}), lim
-
-
 def owner_setup(cfg):
     """(is there any idea of owners, the owner names known): [limits.owners], [tree] owner and the owners in tree.json. A
     tree.json that cannot be read counts as an idea of owners with no names (fail closed)."""
@@ -319,7 +307,7 @@ class Reader:
 
     def _limits(self, rows, reg, now, warnings):
         try:
-            snap, _ = _read_snapshot(self.cfg, self.run, now.timestamp())
+            snap = resources.snapshot(self.run, self.cfg.state_dir, self.cfg.limits, now=now.timestamp(), probe=False, write=False)
             return limits.report(self.cfg, self.run, rows=list(reg.values()), snap=snap, now=now.timestamp()).as_json()
         except Exception as e:  # noqa: BLE001  the count and the memory are extra
             warnings.append(f"讀不到上限與記憶體：{e}")
