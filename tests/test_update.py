@@ -32,6 +32,12 @@ class BootVersionTest(unittest.TestCase):
             with self.subTest(boot=boot), mock.patch.object(sampan, "BOOT_VERSION", boot), \
                     mock.patch.object(update, "current_version", return_value="0.39.3"):
                 self.assertEqual(update.boot_version(), "0.39.3")
+                self.assertIsNone(update.started_with())  # but nothing is known about what the process started with
+
+    def test_started_with_is_the_recorded_version(self):
+        import sampan
+        with mock.patch.object(sampan, "BOOT_VERSION", "0.39.2"):
+            self.assertEqual(update.started_with(), "0.39.2")
 
 
 class LatestTagTest(unittest.TestCase):

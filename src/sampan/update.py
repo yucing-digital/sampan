@@ -171,13 +171,18 @@ def current_version():
         return "unknown"
 
 
-def boot_version():
+def started_with():
     """The version this process was started with (sampan/__init__.py records it at import), not the one installed now: after an
-    upgrade on disk a running process still has the old code. "unknown" (not installed as a package) falls back to
-    current_version()."""
+    upgrade on disk a running process still has the old code. None when it was not recorded or is "unknown" (not installed
+    as a package): then nothing is known about what this process started with."""
     import sampan
     v = getattr(sampan, "BOOT_VERSION", None)
-    return v if v and v != "unknown" else current_version()
+    return v if v and v != "unknown" else None
+
+
+def boot_version():
+    """started_with(), or current_version() when that is not known (a name to show, e.g. in a log line, never a claim)."""
+    return started_with() or current_version()
 
 
 def _run(args, *, env=None):

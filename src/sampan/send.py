@@ -47,7 +47,7 @@ from .screens import claude_input_state
 from .status import State, status_rows_light
 from .textwidth import text_width
 from .tmux import Tmux
-from .update import current_version
+from .update import boot_version
 
 POLL_S = 2
 NOT_SEEN_GRACE_S = 15  # right after delivery the transcript may not have the message yet
@@ -84,7 +84,7 @@ REASON_PARTIAL = "已有回覆段落，對方還在做"  # it has a reply part, 
 REASON_UNANSWERED = "已取走，這一輪結束卻沒有回覆"  # status unanswered
 REASON_BEHIND = "排在前面的派工還沒送完"  # a direct send waits for those before it, and the ones after it for it
 WAITING = {*BUSY.values(), REASON_NOT_RUNNING, REASON_NO_THREAD, REASON_BEHIND}  # queued reasons that clear by themselves: no limit
-RUNNING_VERSION = current_version()  # read once at import: the code this process runs, even after an upgrade on disk
+RUNNING_VERSION = boot_version()  # read once at import: the code this process runs, even after an upgrade on disk
 
 
 def process_tag():

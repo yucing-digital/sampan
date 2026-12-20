@@ -19,8 +19,9 @@ HASHES = {
     "usage.py": "a31cb4cc4b490c60"
 }
 
-# A guarded file whose hash moved without the rules changing (a log line, a speed-up): {file: {"hash": the new hash,
-# "reason": why it is not a change of the rules}}. The reviewer reads the reason. Emptied at every TREE_RULES bump.
+# A guarded file whose hash moved without the rules changing (a log line, a speed-up): {file: [{"hash": the new hash,
+# "reason": why it is not a change of the rules}, ...]}. A file's list grows with each such change; the reviewer reads every
+# reason. Emptied at every TREE_RULES bump.
 UNCHANGED = {
     "treeenable.py": [{"hash": "15bc194f5fd1462c", "reason": "0.39.4: only the wording of the 'old sampan process still running' failure text changed (it now names /mcp Reconnect and which processes it cannot fix); the check, its condition and the stale list are untouched."}],
     "treegate.py": [{"hash": "ca292521bd42b806", "reason": "0.39.4: only the wording of the OldProcess refusal in old_process_problem changed (it now adds the /mcp Reconnect hint inside the f-string that is the refusal text); the version comparison and every condition are untouched."}],

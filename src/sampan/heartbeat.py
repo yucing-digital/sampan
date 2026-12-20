@@ -24,9 +24,16 @@ BOOT_MARK = ";boot"
 def started_version(v):
     """The version a heartbeat's process started with: the part before the first ";" when the string carries BOOT_MARK, else
     None (not known: an older sampan, or a string no sampan wrote)."""
-    v = v or ""
-    parts = v.split(";")
-    return parts[0] or None if BOOT_MARK.lstrip(";") in parts[1:] else None
+    parts = (v or "").split(";")
+    if BOOT_MARK.lstrip(";") not in parts[1:] or parts[0] in ("", "unknown"):
+        return None  # "unknown" is no version: a process that did not know its own version says nothing
+    return parts[0]
+
+
+def version_string(started, installed):
+    """What a server records as its version: `<version>;boot;channel;local` when it knows the version it started with
+    (`started`), else the installed one without BOOT_MARK (a mark must not claim what is not known)."""
+    return (f"{started}{BOOT_MARK}" if started else str(installed)) + CHANNEL_MARK + LOCAL_MARK
 
 
 def _iso(now):

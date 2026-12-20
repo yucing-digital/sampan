@@ -109,9 +109,21 @@ class StartedVersionTest(unittest.TestCase):
                         ("0.40.0.dev3+gabc;boot;channel", "0.40.0.dev3+gabc"),
                         ("0.39.3;channel;local", None),  # 0.39.3 and older: the version is read from the disk at every beat
                         ("0.39.4", None), ("", None), (None, None), (";boot", None), ("0.39.4;bootx", None),
+                        ("unknown;boot;channel;local", None), (";boot", None),  # a process that did not know its version says nothing
                         ("0.39.4;channel;boot", "0.39.4")):  # the order of the marks does not matter
             with self.subTest(v=v):
                 self.assertEqual(heartbeat.started_version(v), want)
+
+
+class VersionStringTest(unittest.TestCase):
+    def test_the_mark_is_only_claimed_with_a_version_the_process_started_with(self):
+        self.assertEqual(heartbeat.version_string("0.39.4", "0.40.0"), "0.39.4;boot;channel;local")
+        # started with nothing known: the installed version without the mark, so readers take it as not known
+        for started in (None, ""):
+            with self.subTest(started=started):
+                s = heartbeat.version_string(started, "0.40.0")
+                self.assertEqual(s, "0.40.0;channel;local")
+                self.assertIsNone(heartbeat.started_version(s))
 
 
 class BootMarkReadersTest(HeartbeatBase):
@@ -175,6 +187,20 @@ class ServerHeartbeatTest(unittest.TestCase):
         (row,) = self.inboxes()
         self.assertEqual(row["version"], "0.0.7;boot;channel;local")
         self.assertEqual(heartbeat.started_version(row["version"]), "0.0.7")
+
+    def test_the_server_leaves_out_the_mark_when_it_does_not_know_its_boot_version(self):
+        import sampan
+        for boot in ("unknown", "", None):
+            with self.subTest(boot=boot), mock.patch.object(sampan, "BOOT_VERSION", boot), \
+                    mock.patch.object(mcp_server, "current_version", return_value="0.40.0"):
+                self.server().watch_once()
+                (row,) = self.inboxes()
+                self.assertEqual(row["version"], "0.40.0;channel;local")
+                self.assertIsNone(heartbeat.started_version(row["version"]))
+                conn = store.connect(self.cfg.state_dir)
+                conn.execute("DELETE FROM inboxes")
+                conn.commit()
+                conn.close()
 
     def test_forget_on_shutdown(self):
         s = self.server()

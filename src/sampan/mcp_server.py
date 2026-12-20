@@ -49,7 +49,7 @@ from .prompts import SKIP
 from .registry import RegistryError, load_rows
 from .send import Caller, CallerUnsure, lookup_caller  # noqa: F401  (CallerUnsure, lookup_caller re-exported)
 from .status import status_rows, status_rows_light
-from .update import boot_version
+from .update import boot_version, current_version, started_with
 
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26")  # the first is answered when the client asks for another one
 BEAT_ROWS_S = 5  # a heartbeat does not use the round's rows once they are older than this (a /clear in between would be written back)
@@ -1339,7 +1339,7 @@ class Server:
             with dispatch.transaction(self.cfg.state_dir, wait_s=2) as items:
                 wrote = heartbeat.beat(items.conn, session_id=caller.id, agent=caller.agent, conversation=row.sid,
                                        nonce=self.nonce, pid=os.getpid(), started=self.started,
-                                       version=boot_version() + heartbeat.BOOT_MARK + heartbeat.CHANNEL_MARK + heartbeat.LOCAL_MARK,
+                                       version=heartbeat.version_string(started_with(), current_version()),
                                        now=self.now_fn(), alive=os.kill, start_of=self.start_of)
                 if wrote and caller.agent == "claude":  # only the instance whose heartbeat counts keeps the member's identity
                     with channel.opened(self.cfg, now=self.now_fn()) as store:  # dispatches lock first, then remote.db
