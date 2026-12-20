@@ -186,7 +186,7 @@ check_repo_url() {
     case "$h" in '' | *:) die "SAMPAN_REPO needs a host and, when there is a port, its number: https://host[:port]/path" ;; esac
     case "$h" in \[*) ;; *:*) case "${h#*:}" in *[!0-9]*) die "SAMPAN_REPO has a port that is not a number" ;; esac ;; esac
     case "$p" in *:* | *\[* | *\]*) die "SAMPAN_REPO has a path with : [ or ] in it" ;; esac
-    REPO_URL="https://$(printf '%s' "$h" | tr 'A-Z' 'a-z')$p"
+    REPO_URL="https://$(printf '%s' "$h" | tr '[:upper:]' '[:lower:]')$p"
 }
 
 # is_private_source: SAMPAN_REPO names a source other than the public default.
@@ -208,10 +208,10 @@ sq() {
 no_token_help() {
     host=$(repo_host)
     # the file name sampan uses (credential_path): next to the config file, the lower-case host, anything but letters, digits . and - turned into _
-    hostfile=$(printf '%s' "$host" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9.-' '_')
+    hostfile=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9.-' '_')
     cfgdir=$(config_dir) || exit 1
     credfile="$cfgdir/source-credential-$hostfile"
-    key="credential.https://$(printf '%s' "$host" | tr 'A-Z' 'a-z').helper"
+    key="credential.https://$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]').helper"
     helper="!f() { test \"\$1\" = get && cat $(sq "$credfile"); }; f"
     warn "error: cannot reach $REPO_URL (no token set yet, a wrong or revoked token, or no network)."
     warn "Set the token first (sampan is not installed yet, so by hand; the token is typed at a prompt, so it stays out of your shell history):"
