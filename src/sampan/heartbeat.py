@@ -6,7 +6,7 @@ import sqlite3
 from . import procs
 from .clock import parse_iso
 
-HEARTBEAT_S = 120  # a heartbeat older than this no longer counts
+HEARTBEAT_S = 120  # 0.41: only the writer's cleanup of other instances' rows uses it; a reader no longer asks how old a beat is
 MIN_VERSION = (0, 17)
 # what a server that knows the channel rules adds to the version it records. A mark, not a version number: a build from
 # between two tags calls itself by the older one.
@@ -40,18 +40,18 @@ def _iso(now):
     return now.isoformat(timespec="seconds")
 
 
-def _fresh(row, now):
+def _fresh(row, now, window):
     try:
         age = (now - parse_iso(row["at"])).total_seconds()
     except (TypeError, ValueError):
         return False
-    return 0 <= age <= HEARTBEAT_S
+    return 0 <= age <= window
 
 
-def _live(row, now, alive, start_of):
-    """Whether a row is a running instance: fresh, and (when alive / start_of are given) its pid exists with the
-    recorded start time."""
-    if not _fresh(row, now):
+def _live(row, now, alive, start_of, window=None):
+    """Whether a row is a running instance: fresh within `window` seconds (None: how old the beat is does not matter, 0.41),
+    and (when alive / start_of are given) its pid exists with the recorded start time."""
+    if window is not None and not _fresh(row, now, window):
         return False
     if alive is not None and not _pid_alive(alive, row["pid"]):
         return False
@@ -64,7 +64,7 @@ def beat(conn, *, session_id, agent, conversation, nonce, pid, started, version,
     dead or whose start time does not match (an instance that died without forget), are deleted."""
     others = conn.execute("SELECT * FROM inboxes WHERE session_id = ? AND nonce != ?", (session_id, nonce)).fetchall()
     for other in others:
-        if not _live(other, now, alive, start_of):
+        if not _live(other, now, alive, start_of, HEARTBEAT_S):
             conn.execute("DELETE FROM inboxes WHERE nonce = ?", (other["nonce"],))
         elif (other["started"] or "") > (started or ""):
             return False
@@ -97,8 +97,10 @@ def _pid_alive(alive, pid):
 
 
 def valid(conn, *, session_id, now, alive=os.kill, start_of=procs.start_time, channel=False, local=False):
-    """The newest heartbeat of session_id that is fresh (within HEARTBEAT_S), whose process is alive with the recorded
-    start time, and that comes from sampan 0.17 or later; else None. channel: only one that knows the channel rules; local:
+    """The newest heartbeat of session_id whose process is alive with the recorded start time (a reused pid has another
+    start time; a start time that cannot be read is no match), and that comes from sampan 0.17 or later; else None. How old
+    the beat is does not count (0.41: a server busy or stuck for minutes is still there; a doorbell nobody answers falls
+    back to the full text in doorbell.settle_ring). channel: only one that knows the channel rules; local:
     only one that knows the local channel rules.
     The conversation the heartbeat records is NOT compared (0.39.5): the server keeps running across /clear and /resume, and
     a sender finds the target by session id and process, never by conversation. Who a local-channel member is stays decided

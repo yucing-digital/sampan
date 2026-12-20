@@ -53,7 +53,7 @@ from .update import boot_version, current_version, started_with
 
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26")  # the first is answered when the client asks for another one
 BEAT_ROWS_S = 5  # a heartbeat does not use the round's rows once they are older than this (a /clear in between would be written back)
-BEAT_S = 30  # the heartbeat is written at most this often (it must stay well under heartbeat.HEARTBEAT_S)
+BEAT_S = 30  # the heartbeat is written at most this often (readers no longer use a window; the writer cleanup of other instances still uses heartbeat.HEARTBEAT_S)
 WATCH_S = 3
 WAIT_MAX_S = 60  # a tool call may not block longer than this (MCP clients time tool calls out themselves)
 INTERACTION_META = "anthropic/requiresUserInteraction"

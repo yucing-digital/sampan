@@ -172,7 +172,7 @@ When the target calls `reply` after `unanswered` (its delivery not archived), a 
 |---|---|
 | 對方正在忙 | queued, the target is busy (「對方在等使用者回應」 when it waits for the user) |
 | 已按門鈴，等對方取信（<code>，<HH:MM>） | `rung`: the doorbell line was typed, waiting for `inbox_take` |
-| 對方沒有可用的 sampan MCP，改用貼全文 | no valid heartbeat, pasted this time |
+| 對方沒有可用的 sampan MCP，改用貼全文 | no valid heartbeat (process gone, pid reused, MCP not loaded; since 0.41 the age of the beat does not count), pasted this time |
 | 門鈴沒人應，改用貼全文 | the target is idle and the turn after the doorbell ended without a take (or the doorbell is not in its transcript 15 seconds after it rang, nor left in its box); pasted instead. An idle or stopped target holds a doorbell 10 minutes at most |
 | 對方停在權限提示（可能是 inbox_take 沒允許） | rung, and the target sits at a permission prompt |
 | 已取走，對方還在做 | `taken` |

@@ -2414,17 +2414,17 @@ def _ago(seconds):
 
 
 def _beat_text(conn, row, now, alive, start_of):
-    """The target's heartbeat in words: valid (its newest beat), expired / not matching, none, or Codex (has none)."""
+    """The target's sampan MCP process in words: there (with its newest beat), gone / not matching, none, or Codex (has none)."""
     if row is None:
         return "不在登記表"
     if row.agent == "codex":
         return "Codex 沒有心跳（一律貼全文）"
     ok = heartbeat.valid(conn, session_id=row.id, now=now, alive=alive, start_of=start_of)
     if ok is not None:
-        return f"心跳 {_ago((now - parse_iso(ok['at'])).total_seconds())}"
+        return f"sampan 行程在（最後心跳 {_ago((now - parse_iso(ok['at'])).total_seconds())}）"
     last = conn.execute("SELECT at FROM inboxes WHERE session_id=? ORDER BY at DESC LIMIT 1", (row.id,)).fetchone()
     at = parse_iso(last["at"]) if last else None
-    return f"心跳已失效（最後一次 {_ago((now - at).total_seconds())}）" if at else "沒有心跳"
+    return f"sampan 行程不在了（最後心跳 {_ago((now - at).total_seconds())}）" if at else "沒有心跳"
 
 
 def _find_session(cfg, name):

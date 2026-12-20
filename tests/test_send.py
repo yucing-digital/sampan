@@ -2262,13 +2262,27 @@ class SearchAndInboxTest(Base):
         self.assertIn("排隊中 1 則", text)
         self.assertIn("已按門鈴等取信 1 則", text)
         self.assertIn("已取走沒回覆 1 則", text)
-        self.assertIn("心跳 30 秒前", text)
+        self.assertIn("sampan 行程在（最後心跳 30 秒前）", text)
         self.assertIn("最後一次門鈴", text)
         self.assertIn("已取信", text)
         for did in (queued, rung, taken):
             self.assertIn(did, text)
         self.assertNotIn(other, text)
         self.assertIn("first waiting", text)
+
+    def test_inbox_view_with_an_old_beat_and_a_gone_process(self):
+        row = self.register_b()
+        self.keep("hi", to_id=row.id)
+        conn = self.conn()
+        conn.execute("INSERT INTO inboxes (session_id, nonce, agent, conversation, pid, started, version, at) "
+                     "VALUES (?, 'n1', 'claude', ?, ?, ?, '0.17.0', ?)",
+                     (row.id, SID_B, os.getpid(), self.STARTED, (NOW - timedelta(hours=3)).isoformat(timespec="seconds")))
+        conn.commit()
+        _, text = self.run_cmd(send.cmd_inbox, "b", now_fn=lambda: NOW, alive=lambda pid, sig: None, start_of=lambda pid: self.STARTED)
+        self.assertIn("sampan 行程在（最後心跳 3 小時前）", text)  # no window: an old beat of a live process is still there
+        self.assertNotIn("已失效", text)
+        _, text = self.run_cmd(send.cmd_inbox, "b", now_fn=lambda: NOW, alive=lambda pid, sig: None, start_of=lambda pid: "2020-01-01T00:00:00")
+        self.assertIn("sampan 行程不在了（最後心跳 3 小時前）", text)  # same pid, another start time: a reused pid
 
     def test_inbox_without_heartbeat_and_unknown_session(self):
         row = self.register_b()

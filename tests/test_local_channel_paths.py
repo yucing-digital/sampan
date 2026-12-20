@@ -205,6 +205,27 @@ class DeliveryPathsTest(LocalBase):
         self.assertEqual((got.state, got.reason), ("failed", "expired"))
         self.assertEqual(self.row(did).extra["local"]["code"], "expired")
 
+    def test_a_stuck_server_is_rung_every_thirty_minutes_until_the_message_expires(self):
+        # 0.41: the heartbeat's age no longer holds a local message back; a ring nobody takes is tried again after
+        # RERING_S (never pasted), and the 48 hours of the message end it
+        did = self.local()
+        self.heartbeat(at=later(-3600))  # an hour old, the process is alive
+        self.advance(runner(), did, later(1))
+        self.assertEqual(len(self.rings()), 1)
+        ring = self.rings()[0]
+        text = dispatch.outbox_path(self.cfg.state_dir, f"ring-{ring['id']}").read_text()
+        self.transcript(SID_B, [ts.user(text), ts.assistant("no tool")])
+        got = self.advance(runner(), did, later(60))
+        self.assertEqual((self.rings()[0]["result"], got.state, got.reason), ("no_answer", "queued", doorbell.REASON_CHANNEL_RERING))
+        self.advance(runner(), did, later(doorbell.RERING_S - 60))
+        self.assertEqual(len(self.rings()), 1)  # not yet
+        self.advance(runner(), did, later(doorbell.RERING_S + 5))
+        self.assertEqual(len(self.rings()), 2)
+        end = 48 * 3600 + 10
+        got = self.advance(FakeRunner(strict=True), did, later(end))
+        self.assertEqual((got.state, got.reason), ("failed", "expired"))
+        self.assertEqual(len(self.rings()), 2)  # nothing rung after the end
+
     def test_cancelling_it_goes_the_local_way(self):
         did = self.local()
         self.heartbeat()

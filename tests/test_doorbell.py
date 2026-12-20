@@ -293,14 +293,51 @@ class RingTest(DoorbellBase):
         self.assertEqual(self.advance(runner(), d.id, later(1)).state, "queued")
         self.assertEqual(len(self.rings()), 1)
 
-    def test_stale_heartbeat_pastes(self):
+    def test_an_old_heartbeat_of_a_live_process_still_rings(self):
+        # 0.41: no freshness window. The process is there (pid alive, start time matches): ring first; a ring nobody
+        # answers falls back to the full text (the tests below)
         d = self.submit_at(0)
-        e = self.submit_at(2)
-        self.heartbeat(at=later(-300))
-        self.transcript(SID_B, [ts.user(d.text), ts.assistant("ok")])
-        self.advance(runner(), d.id, later(30))
-        self.assertEqual(self.advance(runner(), e.id, later(31)).state, "sent")
+        self.heartbeat(at=later(-3600))
+        got = self.advance(runner(), d.id, later(1))
+        self.assertEqual((got.state, got.status), ("queued", "rung"))
+        self.assertEqual(len(self.rings()), 1)
+
+    def test_a_reused_pid_pastes(self):
+        d = self.submit_at(0)
+        self.heartbeat(at=later(1))  # fresh, pid alive, but the process now there started at another time
+        run = ts.tmux_runner(ts.EMPTY)
+        run.on(["ps", "-o", "lstart="], cp(0, "Tue Oct 27 09:30:00 2026\n"))
+        got = self.advance(run, d.id, later(1))
+        self.assertEqual((got.state, got.reason), ("sent", doorbell.REASON_NO_MCP))
         self.assertEqual(self.rings(), [])
+
+    def test_a_start_time_ps_cannot_give_pastes(self):
+        d = self.submit_at(0)
+        self.heartbeat(at=later(1))
+        run = ts.tmux_runner(ts.EMPTY)
+        run.on(["ps", "-o", "lstart="], cp(1, ""))
+        got = self.advance(run, d.id, later(1))
+        self.assertEqual((got.state, got.reason), ("sent", doorbell.REASON_NO_MCP))
+        self.assertEqual(self.rings(), [])
+
+    def test_a_live_orphan_server_is_not_rung_when_the_session_is_not_running(self):
+        # the sampan MCP process outlived its agent: its row is valid, but _deliver looks at the target's state first
+        d = self.submit_at(0)
+        self.heartbeat(at=later(1))
+        self.set_row("b", state=ts.State.STOPPED)
+        run = runner()
+        got = self.advance(run, d.id, later(2))
+        self.assertEqual((got.state, got.status, got.reason), ("queued", "", send.REASON_NOT_RUNNING))
+        self.assertEqual((self.rings(), ts.tmux_writes(run)), ([], []))
+
+    def test_a_live_orphan_server_is_not_rung_when_the_agent_is_another(self):
+        d = self.submit_at(0)
+        self.heartbeat(at=later(1))
+        self.set_row("b", agent="codex")
+        run = runner()
+        got = self.advance(run, d.id, later(2))
+        self.assertEqual((got.state, got.reason), ("queued", send.REASON_AGENT_CHANGED))
+        self.assertEqual((self.rings(), ts.tmux_writes(run)), ([], []))
 
     def test_codex_target_pastes(self):
         self.set_row("c", id=ID_C)
@@ -352,6 +389,32 @@ class NoAnswerTest(DoorbellBase):
         self.assertEqual(conn.execute("SELECT status FROM messages WHERE id=?", (a.id,)).fetchone()[0], "pasted")
         self.assertIn(f"門鈴 {ring['id']}：{doorbell.REASON_NO_ANSWER}", self.log())
         self.assertEqual(len(self.rings()), 1)
+
+    def test_an_unanswered_ring_to_a_stuck_server_falls_back_to_paste(self):
+        # 0.41: a server whose last beat is an hour old (alive, but stuck) is rung; the turn ends without inbox_take:
+        # no_answer, and the same message is pasted in full
+        d = self.submit_at(0)
+        self.heartbeat(at=later(-3600))
+        self.advance(runner(), d.id, later(3))
+        ring = self.rings()[0]
+        self.assertEqual(ring["result"], "ringing")
+        text = dispatch.outbox_path(self.cfg.state_dir, f"ring-{ring['id']}").read_text()
+        self.transcript(SID_B, [ts.user(text), ts.assistant("the tool did not answer")])
+        run = runner()
+        got = self.advance(run, d.id, later(40))
+        self.assertEqual(self.rings()[0]["result"], "no_answer")
+        self.assertEqual((got.state, got.reason), ("sent", doorbell.REASON_NO_ANSWER))
+        self.assertEqual(ts.tmux_writes(run)[0][4], f"sampan-{d.id}")
+
+    def test_the_grace_before_a_ring_that_never_showed_up_is_no_answer_is_15_seconds(self):
+        d = self.submit_at(0)
+        self.heartbeat(at=later(-3600))
+        self.advance(runner(), d.id, later(3))  # rung at 3
+        self.transcript(SID_B, [ts.user("something else"), ts.assistant("other")])
+        got = self.advance(runner(), d.id, later(3 + doorbell.SEEN_GRACE_S - 1))
+        self.assertEqual((got.status, self.rings()[0]["result"]), ("rung", "ringing"))
+        got = self.advance(runner(), d.id, later(3 + doorbell.SEEN_GRACE_S + 1))
+        self.assertEqual((got.state, self.rings()[0]["result"], got.reason), ("sent", "no_answer", doorbell.REASON_NO_ANSWER))
 
     def test_turn_still_going_is_not_no_answer(self):
         a = self.submit_at(0)

@@ -40,10 +40,30 @@ class HeartbeatBase(unittest.TestCase):
 
 
 class ValidityTest(HeartbeatBase):
-    def test_valid_within_120s_and_expired_after(self):
+    def test_how_old_the_beat_is_does_not_matter_while_the_process_is_there(self):
+        # 0.41: a server busy or stuck for minutes is still the one to ring; only the process decides
         self.beat()
-        self.assertEqual(self.valid(NOW + timedelta(seconds=120))["nonce"], "n1")
-        self.assertIsNone(self.valid(NOW + timedelta(seconds=121)))
+        for seconds in (120, 121, 3600, 3 * 86400):
+            self.assertEqual(self.valid(NOW + timedelta(seconds=seconds))["nonce"], "n1", seconds)
+
+    def test_a_beat_from_the_future_is_still_a_beat(self):
+        self.beat(now=NOW + timedelta(hours=2))  # a clock that was set back
+        self.assertEqual(self.valid()["nonce"], "n1")
+
+    def test_a_reused_pid_has_another_start_time_and_is_invalid_however_fresh(self):
+        self.beat()
+        self.assertIsNone(self.valid(start="2026-11-12T11:59:00"))
+
+    def test_a_start_time_that_cannot_be_read_is_no_match(self):
+        self.beat()
+        self.assertIsNone(self.valid(start=None))
+        self.assertIsNone(self.valid(NOW + timedelta(hours=1), start=None))
+
+    def test_the_writer_still_cleans_the_row_of_another_instance_that_stopped_beating(self):
+        self.beat("old", pid=4242, started=START)
+        self.assertTrue(self.beat("new", pid=4243, started=LATER, now=NOW + timedelta(seconds=121),
+                                  alive=lambda pid, sig: None, start_of=lambda pid: START if pid == 4242 else LATER))
+        self.assertEqual([r["nonce"] for r in self.conn.execute("SELECT nonce FROM inboxes")], ["new"])
 
     def test_dead_pid_or_wrong_start_time_is_invalid(self):
         self.beat()
