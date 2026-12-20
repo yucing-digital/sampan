@@ -46,7 +46,7 @@ session 的 owner（`tree.json`、`[tree] owner`、`[limits.owners]`）對 `--as
 
 只讀：登記表、`folders.json`、`tree.json`、`wake.json`、`ctx.json`、`seen.json`、`dispatches.db`、更新快取、行程表、tmux
 （`list-*`、`show-*`、`display-message`、`capture-pane`）。不呼叫 `dispatch.transaction`、`lights.mark_seen`、
-`migrate.ensure`、`machine.load_or_create`、`resources.snapshot`（它們會寫）；所有外部指令都經過一份只放行讀取的清單（`webview.is_read`：`ps`、`sysctl -n`、`vm_stat`、唯讀的 `tmux` 子指令（`;` 串接的每一段都檢查）、`launchctl print`、`git config --list`…），其餘一律拒絕。診斷頁不跑 `claude auth status`（它可能連網刷新登入），並註明沒檢查。
+`migrate.ensure`、`machine.load_or_create`、`resources.snapshot`（它們會寫）；所有外部指令都經過一份只放行讀取的清單（`webview.is_read`：`ps`、`sysctl -n`、`vm_stat`、唯讀的 `tmux` 子指令（`;` 串接的每一段都檢查）、`launchctl print`、`git config --list`…），其餘一律拒絕。診斷頁可能跳出鑰匙圈解鎖視窗（只讀登入項目的屬性，不讀密碼）。它不跑 `claude auth status`（它可能連網刷新登入），並註明沒檢查。
 `dispatch.load` 用讀寫連線開資料庫（`store.py` 沒有唯讀模式），但不寫入；SQLite 可能在旁邊建 `-wal`、`-shm`。
 
 ## 擋不住的

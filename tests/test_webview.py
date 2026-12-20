@@ -44,7 +44,12 @@ def build(tmp, owners=True):
 
 class ReadOnlyRunTest(unittest.TestCase):
     REFUSED = (["tmux", "send-keys", "-t", "x", "a"], ["tmux", "-L", "s", "kill-session", "-t", "x"], ["tmux", "-u", "new-session"],
-               ["tmux", "-u", "list-panes", ";", "kill-server"], ["tmux", "-u", "list-panes", "\\;", "send-keys", "x"],
+               ["tmux", "-u", "list-panes", ";", "kill-server"], ["tmux", "-u", "list-panes", "\\;", "send-keys", "x"], ["tmux", "list-sessions", "-F", "A;", "kill-server"],
+               ["tmux", "list-sessions", "-F", "A;", "display-message", "-p", "x", ";", "send-keys", "k"], ["tmux", "list-sessions", ";", "kill-server"],
+               ["tmux", "display-message", "-p", "#(touch /tmp/x)"], ["tmux", "list-sessions", "-F", "#(id)"],
+               ["security", "find-generic-password", "-gs", "x"], ["security", "find-generic-password", "-s", "x", "-gw"],
+               ["security", "find-generic-password", "-w"], ["security", "find-generic-password", "-s", "x", "-j", "y"],
+               ["security", "find-generic-password", "-s"],
                ["launchctl", "load", "x"], ["launchctl", "bootout", "x"], ["git", "pull"], ["git", "config", "--global", "a", "b"],
                ["uv", "tool", "install", "x"], ["/usr/bin/sampan", "stop", "x"], ["sampan", "update"],
                ["claude", "auth", "status", "--json"], ["codex", "remote-control", "start"], ["sysctl", "-w", "a=1"],
@@ -54,7 +59,8 @@ class ReadOnlyRunTest(unittest.TestCase):
                ["uv", "tool", "dir"], ["git", "config", "--list", "-z"], ["claude", "--version"],
                ["launchctl", "print", "gui/501/x"], ["codex", "app-server", "daemon", "version"], ["sysctl", "-n", "hw.ncpu"],
                ["vm_stat"], ["security", "find-generic-password", "-s", "x"], ["tmutil", "isexcluded", "x"], ["/usr/sbin/lsof", "-p", "1"],
-               ["tmux", "-u", "list-panes", ";", "list-sessions"], ["sampan", "--version"])
+               ["tmux", "-u", "list-panes", ";", "list-sessions"], ["tmux", "list-sessions", "-F", "A\\;B"],
+               ["security", "find-generic-password", "-a", "u", "-s", "svc"], ["sampan", "--version"])
 
     def test_refuses_what_is_not_a_read(self):
         run = webview.read_only_run(FakeRunner())
@@ -136,9 +142,9 @@ class NoWriteTest(unittest.TestCase):
         with mock.patch("sampan.dispatch.transaction", boom), mock.patch("sampan.lights.mark_seen", boom), \
                 mock.patch("sampan.migrate.ensure", boom), mock.patch("sampan.update.write_cache", boom), \
                 mock.patch("sampan.resources._write_state", boom), mock.patch("sampan.machine._write", boom), \
-                mock.patch.multiple("sampan.lights", atomic_write=boom, create=True), \
-                mock.patch("sampan.update.atomic_write", boom), mock.patch("sampan.folders.atomic_write", boom, create=True), \
-                mock.patch("sampan.resources.fsutil.atomic_write", boom, create=True):
+                mock.patch("sampan.lights.atomic_write", boom), \
+                mock.patch("sampan.update.atomic_write", boom), mock.patch("sampan.folders.atomic_write", boom), \
+                mock.patch("sampan.resources.fsutil.atomic_write", boom):
             r.overview()
             r.session("mine")
             r.snapshot("mine")
@@ -189,6 +195,11 @@ class McpStateTest(unittest.TestCase):
         self.assertEqual(self.state(self.world([(300, 200, "python3", SERVE)], {300: OLD}, installed=None))[0], "unknown")
         # a server whose start time ps cannot give
         r = self.world([(300, 200, "python3", SERVE)], {})
+        self.run.on(["ps", "-o", "lstart=", "-p", "300"], cp(out="", rc=2))
+        self.assertEqual(self.state(r)[0], "unknown")
+
+    def test_one_start_readable_and_one_not_is_unknown(self):
+        r = self.world([(300, 200, "python3", SERVE), (301, 200, "python3", SERVE)], {301: NEW})
         self.run.on(["ps", "-o", "lstart=", "-p", "300"], cp(out="", rc=2))
         self.assertEqual(self.state(r)[0], "unknown")
 

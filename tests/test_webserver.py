@@ -328,7 +328,7 @@ class OwnerRulesTest(unittest.TestCase):
         cfg, r = self.reader("", "x", tree_json={"version": 1, "sessions": {}})
         cfg2, _ = self.reader("", "x", tree_json="not a tree")
         self.assertEqual(webview.owner_setup(cfg2)[0], True)
-        self.assertTrue(webview.owner_problem(cfg2, ""))
+        self.assertIn("tree.json 讀不了", webview.owner_problem(cfg2, ""))
 
     def test_start_is_refused_without_or_with_an_unknown_as(self):
         extra = '\n[limits.owners]\nalice = ["alice"]\n'

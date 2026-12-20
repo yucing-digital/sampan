@@ -43,27 +43,38 @@ class WriteRefused(Exception):
 
 
 def _tmux_segments(argv):
-    """The sub-command of every `;`-separated segment of a tmux command line (flags and their values skipped)."""
+    """The sub-command of every command in a tmux command line. tmux ends a command at an argument that is `;` or ends in
+    `;` (and takes `\\;` as a literal semicolon); to be safe every argument ending in `;` here starts a new command, so a
+    literal one is at worst refused for nothing. Flags and their values are skipped."""
     out, first, i = [], True, 1
     seg_start = True
     while i < len(argv):
         a = argv[i]
-        if a == ";" or a.endswith(r"\;"):
-            seg_start = True
-            i += 1
-            continue
         if seg_start:
             if first and a in ("-L", "-S", "-f"):
                 i += 2
                 continue
-            if a.startswith("-") and a != "-V":
+            if a.startswith("-") and a != "-V" and not a.endswith(";"):
                 i += 1
                 continue
-            out.append(a)
-            seg_start = False
+            if a.rstrip("\\;"):  # "" or ";" alone: the next argument is the command
+                out.append(a.rstrip(";").rstrip("\\") if a.endswith(";") else a)
+                seg_start = False
             first = False
+        if a.endswith(";"):
+            seg_start = True
         i += 1
     return out
+
+
+def _is_keychain_lookup(rest):
+    """`find-generic-password` with only `-a <value>` and `-s <value>` pairs (what doctor runs): no -w or -g in any form."""
+    if rest[:1] != ["find-generic-password"]:
+        return False
+    flags = rest[1:]
+    if len(flags) % 2:
+        return False
+    return all(flags[i] in ("-a", "-s") and not flags[i + 1].startswith("-") for i in range(0, len(flags), 2))
 
 
 def is_read(args):
@@ -73,6 +84,8 @@ def is_read(args):
     if not argv:
         return False
     prog, rest = Path(argv[0]).name, argv[1:]
+    if any("#(" in a for a in argv):  # a tmux format string `#(cmd)` runs a shell command
+        return False
     if prog == "tmux":
         segs = _tmux_segments(argv)
         return bool(segs) and all(s in _TMUX_READS for s in segs)
@@ -83,7 +96,7 @@ def is_read(args):
     if prog == "tmutil":
         return rest[:1] == ["isexcluded"]
     if prog == "security":
-        return rest[:1] == ["find-generic-password"] and not {"-w", "-g"} & set(rest)
+        return _is_keychain_lookup(rest)
     if prog == "claude":
         return rest == ["--version"]
     if prog == "uv":
@@ -152,8 +165,9 @@ def owner_problem(cfg, owner):
     if not concept:
         return ""
     if not owner:
-        return "這台機器的設定有 owner（[limits.owners]、[tree] owner 或 tree.json），要用 --as <owner> 說你是誰：" + (
-            "、".join(sorted(known)) or "（名單讀不到）")
+        if not known:
+            return "tree.json 讀不了，沒辦法知道有哪些 owner（所以不啟動）：先修好或移走 tree.json，再用 --as <owner> 啟動"
+        return "這台機器的設定有 owner（[limits.owners]、[tree] owner 或 tree.json），要用 --as <owner> 說你是誰：" + "、".join(sorted(known))
     if owner not in known:
         return f"--as {owner} 不是已知的 owner（" + ("、".join(sorted(known)) or "沒有") + "）"
     return ""
@@ -213,8 +227,9 @@ class Reader:
             roots = [pane.pane_pid for pane in panes if pane.session == n]
             mine = [p for p in servers if any(procs.is_descendant(table, p.pid, r) for r in roots)]
             doubt = [p for p in unsure if any(procs.is_descendant(table, p.pid, r) for r in roots)]
-            started = [t for t in (procs.start_time(p.pid, self.run) for p in mine) if t is not None]
-            if started:
+            starts = [procs.start_time(p.pid, self.run) for p in mine]
+            started = [t for t in starts if t is not None]
+            if started and len(started) == len(starts):
                 latest = max(started, key=datetime.fromisoformat)
                 out[n] = ("stale" if datetime.fromisoformat(latest) < cutoff else "current", latest)
             elif mine or doubt:

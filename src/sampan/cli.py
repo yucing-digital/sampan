@@ -282,7 +282,7 @@ def build_parser():
     sub.add_parser("doctor", help="檢查已知的設定問題")
     wb = sub.add_parser("web", help="本機網頁介面（唯讀，只綁 127.0.0.1，一次性網址）；要在一般終端機執行")
     wb.add_argument("--port", type=int, default=0, help="埠（預設：系統挑一個沒用的）")
-    wb.add_argument("--as", dest="as_owner", metavar="OWNER", help="你是誰（owner 名稱）：只有這個 owner 的 session 會給畫面；預設 [tree] owner")
+    wb.add_argument("--as", dest="as_owner", metavar="OWNER", help="你是誰（owner 名稱）：只有這個 owner 的 session 會給畫面；有設擁有者時必填，要在已知名單內")
     wb.add_argument("--copy", action="store_true", help="用 pbcopy 複製網址（不要把網址放進行程參數）")
     mg = sub.add_parser("migrate", help="把資料升到新格式：登記表與資料夾（0.15）、派工搬進資料庫（0.17）；平常第一次執行任何指令就會自動做，先備份、做完比對。降版後再跑會移除降版標記、重新升級")
     mgx = mg.add_mutually_exclusive_group()

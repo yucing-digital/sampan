@@ -53,7 +53,7 @@ An old `sampan send` or sampan screen in the same pane does not make the session
 Reads only: the registry, `folders.json`, `tree.json`, `wake.json`, `ctx.json`, `seen.json`, `dispatches.db`, the update
 cache, the process table and tmux (`list-*`, `show-*`, `display-message`, `capture-pane`). It does not call
 `dispatch.transaction`, `lights.mark_seen`, `migrate.ensure`, `machine.load_or_create` or `resources.snapshot` (they
-write), and it runs every command through a runner with a list of reads (`webview.is_read`: `ps`, `sysctl -n`, `vm_stat`, read-only `tmux` sub-commands checked for every `;` segment, `launchctl print`, `git config --list`, …); anything else is refused. The diagnostics page does not run `claude auth status` (it can refresh the login over the network) and says so. `dispatch.load` opens the
+write), and it runs every command through a runner with a list of reads (`webview.is_read`: `ps`, `sysctl -n`, `vm_stat`, read-only `tmux` sub-commands checked for every `;` segment, `launchctl print`, `git config --list`, …); anything else is refused. The diagnostics page can make the keychain ask to unlock (it looks up the login items' attributes, never the secret). It does not run `claude auth status` (it can refresh the login over the network) and says so. `dispatch.load` opens the
 database read-write (there is no read-only mode in `store.py`) but does not write; SQLite may create the `-wal` and `-shm`
 files beside it.
 
