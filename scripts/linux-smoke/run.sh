@@ -7,18 +7,21 @@ ref="${1:-HEAD}"
 repo="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 ctx="$(mktemp -d)"
 trap 'rm -rf "$ctx"' EXIT
+# /tmp of the test containers is memory, not the Docker disk: a run writes many temp files. exec is required: the tests run
+# fake commands from their temp folders. Not for the installer test, which stands for a bare machine.
+tmpfs=(--tmpfs /tmp:rw,exec,size=1g)
 git -C "$repo" archive "$ref" | tar -x -C "$ctx"
 docker build -q -t zz-sampan-linux-img -f "$ctx/scripts/linux-smoke/Dockerfile" "$ctx"
 for py in 3.11 3.12 3.13; do
     echo "##### unit tests, Python $py"
-    docker run --rm --name zz-sampan-linux-unit zz-sampan-linux-img uv run --python "$py" python -m unittest discover -s tests -t .
+    docker run --rm "${tmpfs[@]}" --name zz-sampan-linux-unit zz-sampan-linux-img uv run --python "$py" python -m unittest discover -s tests -t .
     echo "##### live smoke, Python $py"
-    docker run --rm --name zz-sampan-linux-smoke -e SMOKE_PY="$py" zz-sampan-linux-img bash scripts/linux-smoke/smoke.sh
+    docker run --rm "${tmpfs[@]}" --name zz-sampan-linux-smoke -e SMOKE_PY="$py" zz-sampan-linux-img bash scripts/linux-smoke/smoke.sh
 done
 echo "##### unit tests on a Linux that looks like a CI runner (/run/systemd/system and a systemctl on PATH), systemctl failing and succeeding"
 docker build -q -t zz-sampan-linux-systemd-img -f "$ctx/scripts/linux-smoke/Dockerfile.systemd" "$ctx"
 for rc in 1 0; do
-    docker run --rm --name zz-sampan-linux-unit-systemd -e FAKE_SYSTEMCTL_RC="$rc" zz-sampan-linux-systemd-img uv run --python 3.13 python -m unittest discover -s tests -t .
+    docker run --rm "${tmpfs[@]}" --name zz-sampan-linux-unit-systemd -e FAKE_SYSTEMCTL_RC="$rc" zz-sampan-linux-systemd-img uv run --python 3.13 python -m unittest discover -s tests -t .
 done
 echo "##### installer test (bare Ubuntu: install.sh brings uv, tmux, ps, lsof, git; shellcheck; dash)"
 docker build -q -t zz-sampan-linux-install-img -f "$ctx/scripts/linux-smoke/Dockerfile.install" "$ctx"
