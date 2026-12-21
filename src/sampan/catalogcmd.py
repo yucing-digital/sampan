@@ -26,7 +26,7 @@ def cmd_service(cfg, out, action, args, *, src=None, sha=None, ask=input):
             return _show(cfg, out, args[0])
         if action == "remove" and len(args) == 1:
             return _remove(cfg, out, args[0])
-    except (catalog.CatalogError, RegistryError, OSError) as e:
+    except (catalog.CatalogError, RegistryError, tree.TreeError, OSError) as e:
         out(f"❌ {e}；什麼都沒改" if action in ("add", "remove") else f"❌ {e}")
         return 2
     out(f"❌ 用法：{USAGE}")
@@ -35,6 +35,11 @@ def cmd_service(cfg, out, action, args, *, src=None, sha=None, ask=input):
 
 def _rows(cfg):
     return load_rows(cfg.registry_path, codex_profile=cfg.codex.profile)
+
+
+def _parent(view, id_):
+    name, pid = view.parent(id_)
+    return name or (f"{pid[:8]}（不在登記表）" if pid else "（無）")
 
 
 def _add(cfg, out, src, sha, ask):
@@ -67,7 +72,7 @@ def _add(cfg, out, src, sha, ask):
     out(f"服務 {name} 會指向：{row.tmux}" + (f"（{row.alias}）" if row.alias else "") + f"　id {row.id[:8]}")
     out(f"  {row.agent}:{row.profile}　目錄 {row.cwd}")
     if t is not None:
-        out(f"  擁有者 {t.owner(row.id)[0] or '（無）'}　上級 {t.parent(row.id)[0] or '（無）'}　下級 （無）")
+        out(f"  擁有者 {t.owner(row.id)[0] or '（無）'}　上級 {_parent(t, row.id)}　下級 （沒有已確認的）")
     if row.state == "retired":
         warnings.append(f"⚠ {row.tmux} 是 retired：要叫得起來得先 sampan activate")
     for w in warnings:
@@ -100,7 +105,7 @@ def _list(cfg, out):
         out("沒有登記任何服務。")
         return 0
     for i in items:
-        out(f"{i['name']} → {i['session'] or i['session_id'][:8]}{_marks(i)}")
+        out(f"{i['name']} → {i['session'] or i['id'][:8]}{_marks(i)}")
         out(f"  {i['provides']}　核准：{i['approval']}")
     return 0
 
@@ -112,7 +117,7 @@ def _show(cfg, out, name):
         return 2
     out(f"服務 {name}{_marks(item)}")
     out(f"  提供：{item['provides']}")
-    out(f"  session：{item['session'] or '（不在了）'}　id {item['session_id'][:8]}　{item['agent']}:{item['profile']}")
+    out(f"  session：{item['session'] or '（不在了）'}　id {item['id'][:8]}　{item['agent']}:{item['profile']}")
     out(f"  憑證（名稱與範圍）：{item['credential'] or '（沒寫）'}")
     out(f"  停著時：{'用 send 的 restore 叫起' if item['wake'] == 'restore' else '（沒寫）'}　核准：{item['approval']}（照目前的 [mcp] confirm）")
     return 0

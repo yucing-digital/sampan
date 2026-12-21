@@ -208,7 +208,7 @@ wake = "restore"                    # 選填：停著時用 send 的 restore 叫
 
 (2) 人在一般終端機跑 `sampan service add --from <草稿檔>`：只顯示全文和 sha256；看完照它印的指令加上 `--sha <sha>` 再跑一次，確認指到的 session（名稱、目錄、profile、上下級），答 y 才登記。(3) `sampan service list`／`show <名稱>` 誰都能看，agent 用 MCP `list_services`（唯讀）。(4) `sampan service remove <名稱>`（只限人）移除；`sampan forget` 那個 session 時條目也一起移除。
 
-目錄只是一份清單：它**不啟動、不停止、不核准任何東西**。找服務用的還是一般的 `send`（停著就帶 `restore=true`），要不要核准照目前的 `[mcp] confirm`，所以草稿裡沒有核准欄位。在 `tree.json` 裡有下級的 session（和 `[tree] root`）不能登記；這台沒有 `tree.json` 時查不到上下級，只警告。`/clear` 之後、或同名重開另一個 session（它會承接舊的 id，也就承接這個條目）時，`list` 和 `doctor` 標「對話換過」，請確認它該不該繼續提供這個服務。這是防意外的把關，**不是安全邊界**：同一個使用者的 agent 能直接改那個檔。
+目錄只是一份清單：它**不啟動、不停止、不核准任何東西**。找服務用的還是一般的 `send`（停著就帶 `restore=true`），要不要核准照目前的 `[mcp] confirm`，所以草稿裡沒有核准欄位。在 `tree.json` 裡有**已確認**下級的 session（和 `[tree] root`）不能登記（沒確認過的只警告）；這台沒有 `tree.json` 時查不到上下級，只警告。`/clear` 之後、或同名重開另一個 session（它會承接舊的 id，也就承接這個條目）時，`list` 和 `doctor` 標「對話換過」，請確認它該不該繼續提供這個服務。這是防意外的把關，**不是安全邊界**：同一個使用者的 agent 能直接改那個檔。
 
 **Repo 角色的配方**＝上一段的 `env`（窄的 gh 登入）＋一個角色檔（說明它只做什麼）＋一個服務條目；sampan 沒有為它寫專用功能。
 

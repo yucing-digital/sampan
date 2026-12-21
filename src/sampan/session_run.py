@@ -830,8 +830,11 @@ def cmd_forget(cfg, run, out, name, *, dry_run=False):
             from . import ctxstore
             ctxstore.forget(cfg.state_dir, row.id)  # also its own lock
             envstore.forget(cfg.state_dir, row.id)
-            for service in catalog.forget(cfg.state_dir, row.id):
+            services, why = catalog.forget(cfg.state_dir, row.id)
+            for service in services:
                 out(f"  服務 {service} 指向它，一起從服務目錄移除")
+            if why:
+                out(f"⚠ 服務目錄沒有清（{why}）；修好之後用 sampan service list 看有沒有指向 {row.tmux} 的條目")
         folder_cmd.sync_session(cfg, out, "forget", name)  # after the lock: the registry lock is not reentrant
     out(hint)
     return 0

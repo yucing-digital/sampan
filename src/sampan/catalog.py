@@ -22,6 +22,7 @@ from pathlib import Path
 from . import tree
 from .actionlog import scrub
 from .fsutil import PRIVATE_FILE, atomic_write, private_dir, try_chmod
+from .registry import shown_keys
 from .roles import invisible_char
 
 VERSION = 1
@@ -30,6 +31,7 @@ LOCK_FILE = "services.lock"
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 TEXT_MAX = 300  # characters of provides / credential: one line for a person and an agent to read
 DRAFT_MAX = 16 * 1024
+FILE_MAX = 1024 * 1024
 DRAFT_KEYS = ("name", "provides", "session", "credential", "wake")
 WAKE = ("", "restore")
 TEXT_FIELDS = ("provides", "session", "session_id", "credential", "wake", "added_at")
@@ -86,7 +88,7 @@ def read_draft(source):
     except tomllib.TOMLDecodeError as e:
         raise CatalogError(f"草稿檔不是正確的 TOML：{e}") from None
     if extra := sorted(set(raw) - set(DRAFT_KEYS)):
-        raise CatalogError(f"草稿檔有不認得的欄位：{'、'.join(extra)}（只能有 {'、'.join(DRAFT_KEYS)}；核准一律照 [mcp] confirm，不能在這裡設）")
+        raise CatalogError(f"草稿檔有不認得的欄位：{shown_keys(extra)}（只能有 {'、'.join(DRAFT_KEYS)}；核准一律照 [mcp] confirm，不能在這裡設）")
     fields = {k: raw.get(k, "") for k in DRAFT_KEYS}
     for key, value in fields.items():
         if why := value_problem(value):
@@ -108,18 +110,20 @@ def _document(state_dir):
     """The whole file as a dict ({"version": 1, "services": {}} when there is none); CatalogError when it cannot be used."""
     p = path(state_dir)
     try:
-        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
         return {"version": VERSION, "services": {}}
     except OSError as e:
         raise CatalogError(f"讀不到 {p}：{e}") from e
     try:
         with os.fdopen(fd, "r", encoding="utf-8") as fh:
-            data = json.loads(fh.read())
-    except (OSError, ValueError) as e:
+            if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                raise CatalogError(f"{p} 不是一般檔案")
+            data = json.loads(fh.read(FILE_MAX))
+    except (OSError, ValueError, RecursionError) as e:
         raise CatalogError(f"{p} 讀不了（{e}）") from e
     version = data.get("version") if isinstance(data, dict) else None
-    if version != VERSION:
+    if type(version) is not int or version != VERSION:
         raise CatalogError(f"{p} 的版本是 {version!r}，這個 sampan 只認得 {VERSION}（不會覆蓋它）")
     services = data.get("services")
     if not isinstance(services, dict):
@@ -130,6 +134,9 @@ def _document(state_dir):
         for key in TEXT_FIELDS:
             if why := value_problem(entry.get(key, "")):
                 raise CatalogError(f"{p} 的服務 {name} 的 {key}：{why}")
+        for key in ("provides", "credential"):
+            if scrub(entry.get(key, "")) != entry.get(key, ""):
+                raise CatalogError(f"{p} 的服務 {name} 的 {key} 看起來含有憑證的值；這裡只寫名稱與範圍")
         if not entry.get("session"):
             raise CatalogError(f"{p} 的服務 {name} 沒有 session")
     return data
@@ -185,9 +192,10 @@ def remove(state_dir, name):
 
 
 def forget(state_dir, sid):
-    """The session was forgotten: the names of the services that pointed at it, now removed. Best effort, never raises."""
-    if not sid or not path(state_dir).exists():
-        return []
+    """The session was forgotten: (the names of the services that pointed at it, now removed; why the directory could not be
+    cleared, or ""). Never raises."""
+    if not sid or not os.path.lexists(path(state_dir)):
+        return [], ""
     try:
         with _lock(state_dir):
             data = _document(state_dir)
@@ -196,9 +204,9 @@ def forget(state_dir, sid):
                 for n in names:
                     del data["services"][n]
                 _write(state_dir, data)
-            return names
-    except (OSError, CatalogError):
-        return []
+            return names, ""
+    except (OSError, CatalogError) as e:
+        return [], str(e)
 
 
 def listing(cfg, rows):
@@ -208,7 +216,7 @@ def listing(cfg, rows):
     out = []
     for name, e in sorted(load(cfg.state_dir).items()):
         row = by_id.get(e["session"])
-        out.append({"name": name, "provides": e.get("provides", ""), "session": row.tmux if row else "", "session_id": e["session"],
+        out.append({"name": name, "provides": e.get("provides", ""), "session": row.tmux if row else "", "id": e["session"],
                     "agent": row.agent if row else "", "profile": row.profile if row else "", "state": row.state if row else "gone",
                     "credential": e.get("credential", ""), "wake": e.get("wake", ""),
                     "approval": "confirm" if cfg.mcp_confirm else "none",
@@ -223,10 +231,7 @@ def below(cfg, row, rows):
         return f"{row.tmux} 是 [tree] root（所有 session 的最上層），不能登記成服務", []
     if not (cfg.state_dir / "tree.json").exists():
         return None, ["⚠ 這台沒有 tree.json，查不到上下級：請自己確認它不是指揮別人的 session"]
-    try:
-        t = tree.load(cfg.state_dir)
-    except tree.TreeError as e:
-        return f"查不到上下級（{e}）", []
+    t = tree.load(cfg.state_dir)  # TreeError: the caller says so
     names = {r.id: r.tmux for r in rows if r.id}
     if below := [names[i] for i in tree.effective_children(t, row.id) if i in names]:
         return f"{row.tmux} 有下級（{'、'.join(below)}），不能登記成服務", []

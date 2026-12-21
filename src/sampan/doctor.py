@@ -693,6 +693,7 @@ def _env(cfg, run):
 def _services(cfg):
     """The service directory (0.44): nothing at all without services.json. A file that cannot be read (warn), an entry whose
     session is gone or now directs others (warn), retired or on another conversation than when it was added (info)."""
+    from . import tree
     try:
         if not catalog.load(cfg.state_dir):
             return []
@@ -705,11 +706,17 @@ def _services(cfg):
     by_id = {r.id: r for r in rows if r.id}
     out = []
     for i in items:
-        name, row = i["name"], by_id.get(i["session_id"])
+        name, row = i["name"], by_id.get(i["id"])
         if row is None:
             out.append(Check("warn", f"服務 {name} 指向的 session 已不在登記表", f"sampan service remove {name}"))
             continue
-        if refusal := catalog.below(cfg, row, rows)[0]:
+        try:
+            refusal = catalog.below(cfg, row, rows)[0]
+        except tree.TreeError:
+            refusal = None  # the tree check reports a tree.json that cannot be read
+        if other := next((o["name"] for o in items if o["id"] == i["id"] and o["name"] < name), None):
+            out.append(Check("warn", f"服務 {other} 和 {name} 指向同一個 session（一個 session 只提供一個服務）", f"sampan service remove {name}"))
+        if refusal:
             out.append(Check("warn", f"服務 {name}：{refusal}", f"sampan service remove {name}"))
         if i["state"] == "retired":
             out.append(Check("info", f"服務 {name} 的 session {row.tmux} 是 retired", "要叫得起來得先 sampan activate"))

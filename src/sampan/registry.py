@@ -152,6 +152,11 @@ NEWER_HELP = ("多半是較新版 sampan 寫的。不會覆蓋它；請重新啟
               "不要從 history 還原（會丟掉較新的紀錄）。")
 
 
+def shown_keys(keys):
+    """Names read from a file, safe to print: escaped, cut, and only the first few."""
+    return "、".join(ascii(k)[:60] for k in keys[:5]) + ("…" if len(keys) > 5 else "")
+
+
 def load_rows(path, *, codex_profile=""):
     path = Path(path)
     if not path.exists():
@@ -164,7 +169,7 @@ def load_rows(path, *, codex_profile=""):
             raise RegistryError(f"{path} 是未知的版本 {version!r}（只認得 1、2、3）。{help_}")
         known = {f.name for f in fields(Row)}
         if extra := sorted({k for s in data["sessions"] if isinstance(s, dict) for k in s} - known):
-            raise RegistryError(f"{path} 有這個版本不認得的欄位（{'、'.join(extra)}）：{NEWER_HELP}")
+            raise RegistryError(f"{path} 有這個版本不認得的欄位（{shown_keys(extra)}）：{NEWER_HELP}")
         rows = [Row(**({"agent": "claude", "pid": None} | s)) for s in data["sessions"]]
     except (OSError, ValueError, KeyError, TypeError) as e:
         raise RegistryError(f"{path} 無法解析（{e}）。不會覆蓋它；請從 state/history/ 挑一份還原。") from e

@@ -3,6 +3,7 @@ an agent only reads; nothing here starts, stops or approves anything."""
 import dataclasses
 import hashlib
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -117,6 +118,14 @@ class AddTest(Base):
                 self.assertEqual(self.asked, [])
                 self.assertFalse((self.state / "services.json").exists())
 
+    def test_a_key_with_an_escape_in_its_name_never_reaches_the_terminal(self):
+        rc, text = self.add(DRAFT + '"\\u001b[2J\\u202e" = 1\n' + '"' + "k" * 500 + '" = 1\n')
+        self.assertEqual(rc, 2)
+        printed = text.split("❌")[1]
+        self.assertNotIn("\x1b", text)
+        self.assertNotIn("\u202e", text)
+        self.assertLess(len(printed), 500)
+
     def test_a_symlinked_draft_is_not_read(self):
         src, sha = self.draft()
         link = self.tmp / "l.toml"
@@ -145,6 +154,13 @@ class AddTest(Base):
         rc, text = self.add()
         self.assertEqual(rc, 0, text)
         self.assertIn("⚠", text)
+
+    def test_a_confirmed_new_session_child_is_refused(self):
+        def edit(t):
+            e = t.ensure(ID2)
+            e.parent, e.set_by, e.confirmed_at = ID, f"new_session:{ID}", "t"
+        tree.edit(self.state, edit)
+        self.assertEqual(self.add()[0], 2)
 
     def test_the_tree_root_is_refused(self):
         self.cfg = dataclasses.replace(self.cfg, tree=dataclasses.replace(self.cfg.tree, root=ID))
@@ -217,8 +233,25 @@ class StoreTest(Base):
             self.assertEqual(self.add()[0], 2)
             self.assertEqual(self.run_("list")[0], 2)
             self.assertEqual(self.run_("remove", "a")[0], 2)
-            self.assertEqual(catalog.forget(self.state, ID), [])
+            self.assertEqual(catalog.forget(self.state, ID)[0], [])
+            self.assertIn("services.json", catalog.forget(self.state, ID)[1])
             self.assertEqual((self.state / "services.json").read_text(), before)
+
+    def test_files_that_would_crash_hang_or_leak_are_refused(self):
+        token = "ghp_" + "a1B2" * 9
+        for data in ("[" * 200000, {"version": True, "services": {}}, {"version": 1.0, "services": {}},
+                     {"version": 1, "services": {"a": dict(self.ENTRY, credential=token)}},
+                     {"version": 1, "services": {"a": dict(self.ENTRY, provides=token)}}):
+            self.file(data)
+            with self.assertRaises(catalog.CatalogError) as cm:
+                catalog.load(self.state)
+            self.assertNotIn(token, str(cm.exception))
+            self.assertEqual(catalog.forget(self.state, ID)[0], [])
+        (self.state / "services.json").unlink()
+        os.mkfifo(self.state / "services.json")
+        with self.assertRaises(catalog.CatalogError):
+            catalog.load(self.state)
+        self.assertEqual(catalog.forget(self.state, ID)[0], [])
 
     def test_unknown_fields_are_ignored_and_kept(self):
         self.file({"version": 1, "extra": 1, "services": {"old": dict(self.ENTRY, pack="x@1", session=ID2)}})
@@ -229,8 +262,8 @@ class StoreTest(Base):
 
     def test_forget_removes_the_entries_of_that_session(self):
         self.add()
-        self.assertEqual(catalog.forget(self.state, ID2), [])
-        self.assertEqual(catalog.forget(self.state, ID), ["repo"])
+        self.assertEqual(catalog.forget(self.state, ID2), ([], ""))
+        self.assertEqual(catalog.forget(self.state, ID), (["repo"], ""))
         self.assertEqual(self.names(), [])
 
 
@@ -252,6 +285,12 @@ class ForgetTest(RunBase):
             self.assertEqual(cmd_forget(self.cfg, self.runner(), self.msgs.append, "u"), 0)
         self.assertEqual(catalog.load(self.cfg.state_dir), {})
         self.assertIn("repo", "\n".join(self.msgs))
+
+    def test_a_directory_that_cannot_be_read_is_said(self):
+        (self.cfg.state_dir / "services.json").write_text("{nope")
+        with mock.patch("sampan.session_run.Tmux.require_panes", return_value=[]):
+            self.assertEqual(cmd_forget(self.cfg, self.runner(), self.msgs.append, "u"), 0)
+        self.assertIn("服務目錄沒有清", "\n".join(self.msgs))
 
     def test_dry_run_keeps_it(self):
         with mock.patch("sampan.session_run.Tmux.require_panes", return_value=[]):
@@ -284,6 +323,18 @@ class DoctorTest(Base):
         self.assertEqual(status, "warn")
         self.assertIn("下級", title)
 
+    def test_a_broken_tree_json_is_left_to_the_tree_check(self):
+        self.add()
+        (self.state / "tree.json").write_text("{nope")
+        self.assertEqual(self.checks(), [])
+
+    def test_two_entries_on_one_session(self):
+        self.add()
+        data = json.loads((self.state / "services.json").read_text())
+        data["services"]["twin"] = data["services"]["repo"]
+        (self.state / "services.json").write_text(json.dumps(data))
+        self.assertEqual([s for s, _ in self.checks()], ["warn"])
+
     def test_a_file_that_cannot_be_read(self):
         self.state.mkdir(parents=True, exist_ok=True)
         (self.state / "services.json").write_text("{nope")
@@ -307,7 +358,7 @@ class McpTest(Base):
         self.registry(rows(conv=B))
         before = (self.state / "services.json").read_bytes()
         got = self.server().tool_list_services({})["services"]
-        self.assertEqual(got, [{"name": "repo", "provides": "開 PR、推工作分支", "session": "s1", "session_id": ID,
+        self.assertEqual(got, [{"name": "repo", "provides": "開 PR、推工作分支", "session": "s1", "id": ID,
                                 "agent": "claude", "profile": "alice", "state": "active",
                                 "credential": "gh：只限一個 repo", "wake": "restore", "approval": "confirm",
                                 "conversation_changed": True}])

@@ -406,6 +406,9 @@ def cmd_profile_forget(cfg, run, out, ask, name, *, proc_root=PROC_ROOT):
             wakeswitch.forget(cfg.state_dir, r.id)
             ctxstore.forget(cfg.state_dir, r.id)
             envstore.forget(cfg.state_dir, r.id)
-            for service in catalog.forget(cfg.state_dir, r.id):
+            services, why = catalog.forget(cfg.state_dir, r.id)
+            for service in services:
                 out(f"  服務 {service} 指向 {r.tmux}，一起從服務目錄移除")
+            if why:
+                out(f"⚠ 服務目錄沒有清（{why}）；修好之後用 sampan service list 看有沒有指向 {r.tmux} 的條目")
     return 0

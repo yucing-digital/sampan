@@ -317,6 +317,12 @@ class StorageTest(unittest.TestCase):
             self.assertNotIn("挑一份還原", text)
         self.assertIn("later", str(self._load_error({"version": 3, "sessions": [{"later": 1}]})))
 
+    def test_an_unknown_field_name_is_shown_escaped(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        text = str(self._load_error({"version": 3, "sessions": [{"\x1b[2J" + "k" * 500: 1}]}))
+        self.assertNotIn("\x1b", text)
+        self.assertLess(len(text), 600)
+
     def _load_error(self, doc):
         self.path.write_text(json.dumps(doc))
         with self.assertRaises(RegistryError) as cm:
