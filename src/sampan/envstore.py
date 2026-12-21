@@ -33,8 +33,8 @@ ALLOWED = ("GH_CONFIG_DIR",)
 TOKEN_VARS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
 UNSET_WITH = {"GH_CONFIG_DIR": TOKEN_VARS}
 VALUE_MAX = 1024
-ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")  # sampan ids are uuid4; the rule only has to keep a file name safe
-KEY_VALUE = re.compile(r"^([A-Z][A-Z0-9_]*)=(.*)$", re.S)
+ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")  # sampan ids are uuid4; the rule only has to keep a file name safe
+KEY_VALUE = re.compile(r"([A-Z][A-Z0-9_]*)=(.*)", re.S)
 
 
 class EnvError(Exception):
@@ -57,7 +57,7 @@ def directory(state_dir):
 
 
 def path(state_dir, sid):
-    if not isinstance(sid, str) or not ID_RE.match(sid):
+    if not isinstance(sid, str) or not ID_RE.fullmatch(sid):
         raise EnvError(f"登記表 id {sid!r} 不能當檔名")
     return directory(state_dir) / f"{sid}.json"
 
@@ -68,7 +68,7 @@ def has_control(text):
 
 def parse_pair(text, home=None):
     """KEY=VALUE from the command line → (key, value) or a str saying why not. A leading ~/ means the home folder."""
-    m = KEY_VALUE.match(text or "")
+    m = KEY_VALUE.fullmatch(text or "")
     if not m:
         return "要寫成 KEY=VALUE（KEY 是大寫英數與 _）"
     key, value = m.groups()
@@ -108,7 +108,7 @@ def value_problem(key, value):
 
 def load(state_dir, sid):
     """The session's Record, None when it has none; EnvError when the file or the folder cannot be read."""
-    if not isinstance(sid, str) or not ID_RE.match(sid):
+    if not isinstance(sid, str) or not ID_RE.fullmatch(sid):
         return None  # no such record can exist: set_value refuses to write one under it
     d = directory(state_dir)
     if d.is_symlink():
@@ -170,6 +170,8 @@ def unset(state_dir, sid, key=None):
     """Remove one key (None: the whole record). Returns whether something was there. An unreadable record can still be
     removed whole (that is how a person repairs it), but one key of it cannot be taken out."""
     with _lock(state_dir):
+        if directory(state_dir).is_symlink():
+            raise EnvError(f"{directory(state_dir)} 是符號連結")
         if key is None:
             p = path(state_dir, sid)
             try:
@@ -200,7 +202,7 @@ def all_ids(state_dir):
     """The ids that have a record file (names only); EnvError when the folder cannot be listed."""
     d = directory(state_dir)
     try:
-        return sorted(p.stem for p in d.glob("*.json") if ID_RE.match(p.stem))
+        return sorted(p.stem for p in d.glob("*.json") if ID_RE.fullmatch(p.stem))
     except OSError as e:
         raise EnvError(f"讀不到 {d}：{e}") from e
 
@@ -240,6 +242,17 @@ def problem(cfg, row):
     except EnvProblem as e:
         return str(e)
     return None
+
+
+def problems_of_profile(cfg, profile, agent="claude"):
+    """problems() for every registered session of the profile (a restart of the profile stops them by profile)."""
+    from .registry import RegistryError, load_rows
+    try:
+        names = [r.tmux for r in load_rows(cfg.registry_path, codex_profile=cfg.codex.profile)
+                 if r.agent == agent and r.profile == profile and r.state == "active"]
+    except RegistryError:
+        return {}
+    return problems(cfg, names)
 
 
 def problems(cfg, names):

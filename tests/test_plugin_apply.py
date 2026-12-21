@@ -311,8 +311,9 @@ class RestartTest(unittest.TestCase):
         def restore_fn(cfg, run, out_, ask, **kw):
             calls.append(("restore", kw["names"], kw["confirm"], kw["on_prompt"]))
             return 0
-        rc = pa.restart_profiles("cfg", "run", out.append, "ask", ["alice", "work"], own_pane="%3",
-                                 on_prompt="P", stop_fn=stop_fn, restore_fn=restore_fn)
+        with mock.patch.object(pa.envstore, "problems_of_profile", return_value={}):  # cfg is a placeholder here
+            rc = pa.restart_profiles("cfg", "run", out.append, "ask", ["alice", "work"], own_pane="%3",
+                                     on_prompt="P", stop_fn=stop_fn, restore_fn=restore_fn)
         self.assertEqual(calls, [("stop", "alice", "%3", 90), ("restore", ("s1",), False, "P"),
                                  ("stop", "work", "%3", 90)])
         self.assertEqual(rc, 1)

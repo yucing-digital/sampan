@@ -96,7 +96,7 @@ def launch_line(cfg, agent, profile_name, *, resume=None, session_id=None, cwd=N
     if agent == "codex":
         # when resuming from another directory Codex asks whether to use the recorded directory or the current one; an explicit -C avoids the question
         extra = ("-C", cwd) if cwd else ()
-        return shell_command(codex_argv(resume=resume, extra=extra, model=model), env_set={**codex_env(cfg), **extra_set},
+        return shell_command(codex_argv(resume=resume, extra=extra, model=model), env_set={**extra_set, **codex_env(cfg)},
                              env_unset=tuple(extra_unset), cwd=cwd, prompt_file=prompt_file)
     profile = cfg.profiles[profile_name]
     argv = claude_argv(profile, resume=resume, session_id=session_id, name=name,
@@ -104,7 +104,7 @@ def launch_line(cfg, agent, profile_name, *, resume=None, session_id=None, cwd=N
     if profile.uses_home:
         return shell_command(argv, env_set=dict(extra_set), env_unset=("CLAUDE_CONFIG_DIR", *extra_unset), cwd=cwd,
                              prompt_file=prompt_file)
-    return shell_command(argv, env_set={"CLAUDE_CONFIG_DIR": str(profile.config_dir), **extra_set}, env_unset=tuple(extra_unset),
+    return shell_command(argv, env_set={**extra_set, "CLAUDE_CONFIG_DIR": str(profile.config_dir)}, env_unset=tuple(extra_unset),
                          cwd=cwd, prompt_file=prompt_file)
 
 

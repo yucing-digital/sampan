@@ -391,7 +391,9 @@ def restart_profiles(cfg, run, out, ask, profiles, *, own_pane=None, on_prompt=N
         s, left = [], []
         held = _running_of(cfg, run, p, own_pane)
         only = ()
-        if held and (bad := envstore.problems(cfg, held)):  # 0.43: an env that does not pass is no restart; nothing of it is stopped
+        # 0.43: an env that does not pass is no restart; nothing of it is stopped. Asked of every registered session of the
+        # profile, not only of `held`: the stop below looks at the profile again and `held` may be empty (not readable)
+        if bad := envstore.problems_of_profile(cfg, p):
             for n in sorted(bad):
                 out(f"↷ {n}：env 不合格，沒有停也沒有重開：{bad[n]}")
             held = [n for n in held if n not in bad]

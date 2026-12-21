@@ -335,12 +335,12 @@ def _resume_line(cfg, p, row):
         env = {} if p.config_dir == cfg.home / ".codex" else {"CODEX_HOME": str(p.config_dir)}
         line = shell_command(codex_argv(resume=row.session_id, extra=("-C", row.cwd) if row.cwd else (),
                                        model=row.model or None),
-                             env_set={**env, **extra_set}, env_unset=extra_unset, cwd=row.cwd or None)
+                             env_set={**extra_set, **env}, env_unset=extra_unset, cwd=row.cwd or None)
     else:
         line = shell_command(claude_argv(p, resume=row.session_id, name=row.tmux,
                                          remote_control=row.tmux if row.tmux and remote_control_on(p) else None,
                                          model=row.model or None),
-                             env_set=dict(extra_set) if p.uses_home else {"CLAUDE_CONFIG_DIR": str(p.config_dir), **extra_set},
+                             env_set=dict(extra_set) if p.uses_home else {**extra_set, "CLAUDE_CONFIG_DIR": str(p.config_dir)},
                              env_unset=(("CLAUDE_CONFIG_DIR",) if p.uses_home else ()) + tuple(extra_unset),
                              cwd=row.cwd or None)
     return f"  對話還在：{line}"

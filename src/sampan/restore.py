@@ -218,11 +218,12 @@ def _launch(cfg, tmux, row, live, out, sleep, dry_run):
     """Start one row. Returns the pane id it was sent to; None on dry-run or when tmux new-session fails."""
     pane = next((p for p in live.panes if p.session == row.tmux and p.command in SHELLS), None)
     cwd = row.cwd if pane else None  # a new session starts in row.cwd (new-session -c)
-    if why := envstore.problem(cfg, row):  # the last guard, before tmux new-session: _blocker has asked already
-        out(f"{'[dry-run] ' if dry_run else ''}❌ {why}")
+    try:  # built once, before tmux new-session, and sent as it is: _blocker has asked already, this is the last guard
+        cmd = steps.launch_cmd(cfg, row, cwd=cwd)
+    except envstore.EnvProblem as e:
+        out(f"{'[dry-run] ' if dry_run else ''}❌ {e}")
         return None
     if dry_run:
-        cmd = steps.launch_cmd(cfg, row, cwd=cwd)
         out(f"[dry-run] {row.tmux}：{'送進既有 shell pane' if pane else '建立 tmux session'} → {cmd}")
         return None
     if pane is not None:
@@ -233,7 +234,7 @@ def _launch(cfg, tmux, row, live, out, sleep, dry_run):
             return None
     if row.id:
         tmux.set_session_id(row.tmux, row.id)
-    steps.launch(cfg, tmux, target, row, cwd=cwd, sleep=sleep, clear=pane is not None)
+    steps.launch(cfg, tmux, target, row, cwd=cwd, sleep=sleep, clear=pane is not None, line=cmd)
     treemarks.clear(cfg, rows=[row])  # it runs again: whoever stopped it, that record is over
     out(f"▶ {row.tmux}（{row.agent}{'：' + row.profile if row.profile else ''}，{row.session_id[:8]}）")
     return target

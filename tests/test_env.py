@@ -207,7 +207,7 @@ class LaunchLineTest(StoreBase):
         line = launch.launch_line(self.cfg, "claude", "work", resume=A, env=({"GH_CONFIG_DIR": "/a b/gh"}, TOKENS))
         cfgdir = self.cfg.profiles["work"].config_dir
         self.assertEqual(line, f"env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN "
-                               f"CLAUDE_CONFIG_DIR={cfgdir} 'GH_CONFIG_DIR=/a b/gh' claude --resume {A}")
+                               f"'GH_CONFIG_DIR=/a b/gh' CLAUDE_CONFIG_DIR={cfgdir} claude --resume {A}")
 
     def test_claude_on_the_home_profile_keeps_unsetting_its_own_folder(self):
         line = launch.launch_line(self.cfg, "claude", "alice", resume=A, env=({"GH_CONFIG_DIR": "/g"}, TOKENS))
@@ -386,6 +386,17 @@ class RestorePreflightTest(RestoreBase):
         self.assertEqual(len(made), 1)
         self.assertIn("y", " ".join(made[0]))
 
+    def test_the_last_guard_in_launch_builds_the_line_before_tmux_new_session(self):
+        from sampan.restore import _launch
+        self.bad()
+        r = self.runner()
+        row = load_rows(self.cfg.registry_path)[0]
+        with mock.patch.object(envstore, "problem", return_value=None):  # as if the check before had passed a moment earlier
+            self.assertIsNone(_launch(self.cfg, __import__("sampan.tmux", fromlist=["Tmux"]).Tmux(r), row, mock.Mock(panes=[]),
+                                      self.msgs.append, self.sleep, False))
+        self.assertEqual(r.called(["tmux", "-u", "new-session"]), [])
+        self.assertIn("不合格", self.text())
+
     def test_dry_run_prints_the_reason_not_a_line(self):
         self.bad()
         r = self.runner()
@@ -430,6 +441,18 @@ class RestartPreflightTest(unittest.TestCase):
         self.assertEqual(restored, [("b",)])
         text = "\n".join(self.lines)
         self.assertIn("略過：a（env 不合格，沒有動", text)
+
+    def test_cmd_restart_says_it_refused_something(self):
+        rc = cmd_restart(self.cfg, None, self.lines.append, None, RestartPlan(["a"], [], []), stop_fn=lambda *a, **k: 0,
+                         restore_fn=lambda *a, **k: 0)
+        self.assertEqual(rc, 1)
+
+    def test_restart_profiles_does_not_stop_the_profile_when_held_could_not_be_worked_out(self):
+        calls = []
+        with mock.patch.object(pa, "_running_of", return_value=[]), mock.patch.object(pa, "_memory_red", return_value=False):
+            pa.restart_profiles(self.cfg, None, self.lines.append, None, ["alice"], stop_fn=lambda *a, **k: calls.append(k) or 0,
+                                restore_fn=lambda *a, **k: 0)
+        self.assertEqual(calls, [])
 
     def test_cmd_restart_leaves_a_stopped_bad_one_alone_too(self):
         restored = []
@@ -478,6 +501,18 @@ class MovePreflightTest(MoveFixture):
         self.assertEqual(self.keys, [])
         self.assertIn("env GH_CONFIG_DIR 不合格", "\n".join(self.msgs))
         self.assertEqual(self.row().cwd, str(self.old))
+
+    def test_the_line_is_built_once_so_a_change_after_the_exit_cannot_fail_the_launch(self):
+        envstore.set_value(self.cfg.state_dir, self.sid, "GH_CONFIG_DIR", self.gh)
+        real = steps.launch_cmd
+        calls = []
+
+        def once(*a, **k):
+            calls.append(1)
+            return real(*a, **k)
+        with mock.patch.object(steps, "launch_cmd", once):
+            self.assertEqual(self.move(), 0, self.msgs)
+        self.assertEqual(len(calls), 1)
 
     def test_move_with_a_good_env_relaunches_with_it(self):
         envstore.set_value(self.cfg.state_dir, self.sid, "GH_CONFIG_DIR", self.gh)
@@ -623,7 +658,7 @@ class DoctorTest(StoreBase):
 
     def run_(self, helper="!/opt/homebrew/bin/gh auth git-credential\n", rc=0):
         r = FakeRunner(strict=True)
-        r.on(["git", "config", "--global"], cp(out=helper, rc=rc))
+        r.on(["git", "config", "--get-urlmatch", "credential.helper", "https://github.com"], cp(out=helper, rc=rc))
         return doctor._env(self.cfg, r), r
 
     def test_nothing_at_all_without_a_record(self):
@@ -633,7 +668,7 @@ class DoctorTest(StoreBase):
 
     def test_a_good_setup_is_quiet(self):
         self.record()
-        checks, _ = self.run_("\n!/opt/homebrew/bin/gh auth git-credential\n")
+        checks, _ = self.run_("!/opt/homebrew/bin/gh auth git-credential\n")
         self.assertEqual(checks, [])
 
     def test_the_problems_it_finds(self):
@@ -651,6 +686,29 @@ class DoctorTest(StoreBase):
         self.assertIn("credential helper 不是 gh", text)
         self.assertIn("2222222", text)
 
+    def test_git_missing_or_unreadable_is_cannot_tell_and_no_helper_is_info(self):
+        self.record()
+        for rc, out in ((127, ""), (3, ""), (1, "")):
+            checks, _ = self.run_(out, rc)
+            self.assertEqual([c.level for c in checks], ["info"], rc)
+        checks, _ = self.run_("")
+        self.assertEqual([c.level for c in checks], ["info"])
+
+    def test_an_unreadable_registry_never_says_orphan_or_delete(self):
+        self.record()
+        self.cfg.registry_path.write_text("{nope")
+        checks, _ = self.run_()
+        self.assertEqual([c for c in checks if "孤兒" in c.title or "刪掉" in c.detail], [])
+
+    def test_a_config_dir_override_in_rc_and_settings_is_found(self):
+        self.record()
+        (self.cfg.home / ".zshrc").write_text("export GH_CONFIG_DIR=/elsewhere\n")
+        (self.cfg.profiles["alice"].config_dir / "settings.json").write_text(json.dumps({"env": {"GH_CONFIG_DIR": "/x"}}))
+        checks, _ = self.run_()
+        text = "\n".join(c.title for c in checks)
+        self.assertIn("~/.zshrc 匯出了 GH_CONFIG_DIR", text)
+        self.assertIn("settings.json 的 env 設了 GH_CONFIG_DIR", text)
+
     def test_a_broken_record_and_an_unreadable_folder(self):
         envstore.directory(self.state).mkdir(parents=True)
         self.file().write_text("{nope")
@@ -662,7 +720,7 @@ class DoctorTest(StoreBase):
     def test_the_helper_is_never_set_by_sampan(self):
         self.record()
         _, r = self.run_("!osxkeychain\n")
-        self.assertTrue(all(c["args"][:4] == ["git", "config", "--global", "--get-all"] for c in r.calls))
+        self.assertTrue(all(c["args"][:4] == ["git", "config", "--get-urlmatch", "credential.helper"] for c in r.calls))
 
 
 if __name__ == "__main__":

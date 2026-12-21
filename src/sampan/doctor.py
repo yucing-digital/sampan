@@ -619,7 +619,7 @@ def _roles(cfg):
     return out
 
 
-TOKEN_EXPORT = re.compile(r"^\s*(?:export\s+)?(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN)=", re.M)
+TOKEN_EXPORT = re.compile(r"^\s*(?:export\s+)?(GH_CONFIG_DIR|GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN)=", re.M)
 RC_FILES = (".zshenv", ".zprofile", ".zshrc", ".zlogin", ".bash_profile", ".bashrc", ".profile")
 GH_HELPER = "gh auth git-credential"
 
@@ -640,17 +640,20 @@ def _env(cfg, run):
     try:
         regs = {r.id: r for r in load_rows(cfg.registry_path, codex_profile=cfg.codex.profile)}
     except RegistryError:
-        regs = {}
+        regs = None  # cannot tell which records are orphans: never say "delete" then
     out, in_use, profiles = [], False, set()
     for sid in ids_:
-        row = regs.get(sid)
+        row = (regs or {}).get(sid)
         try:
             rec = envstore.load(cfg.state_dir, sid)
         except envstore.EnvError as e:
             out.append(Check("warn", f"{row.tmux if row else sid[:8]}：{e}", "這個 session 不會被啟動；sampan env unset 清掉後重設"))
             continue
         if row is None:
-            out.append(Check("info", f"env 紀錄 {sid[:8]} 的 session 已不在登記表（孤兒）", f"可以刪掉 {envstore.path(cfg.state_dir, sid)}"))
+            if regs is not None:
+                out.append(Check("info", f"env 紀錄 {sid[:8]} 的 session 已不在登記表（孤兒）", f"可以刪掉 {envstore.path(cfg.state_dir, sid)}"))
+            else:
+                in_use = True  # the registry cannot be read: the records may well belong to sessions
             continue
         for key, value in (rec.env if rec else {}).items():
             in_use = True
@@ -666,22 +669,24 @@ def _env(cfg, run):
         except OSError:
             continue
         if hit := sorted(set(TOKEN_EXPORT.findall(text))):
-            out.append(Check("warn", f"~/{rc} 匯出了 {'、'.join(hit)}：Claude 的 shell 工具可能又讀進去，蓋過 session 的 GH_CONFIG_DIR", "從 rc 檔拿掉，改在需要的地方才設"))
+            out.append(Check("warn", f"~/{rc} 匯出了 {'、'.join(hit)}：Claude 的 shell 工具可能又讀進去，蓋過或改掉 session 的 GH_CONFIG_DIR", "從 rc 檔拿掉，改在需要的地方才設"))
     for name in sorted(profiles):
         try:
             data = json.loads((cfg.profiles[name].config_dir / "settings.json").read_text())
         except (OSError, ValueError):
             continue
         block = data.get("env") if isinstance(data, dict) else None
-        hit = sorted(k for k in (block if isinstance(block, dict) else {}) if k in envstore.TOKEN_VARS)
+        hit = sorted(k for k in (block if isinstance(block, dict) else {}) if k in envstore.TOKEN_VARS + ("GH_CONFIG_DIR",))
         if hit:
-            out.append(Check("warn", f"profile {name} 的 settings.json 的 env 設了 {'、'.join(hit)}：Claude 啟動後才套用，sampan 的 env -u 擋不住，會蓋過 GH_CONFIG_DIR", "從那個 env 區塊拿掉"))
-    helper = run(["git", "config", "--global", "--get-all", "credential.https://github.com.helper"])
-    lines = [x for x in (getattr(helper, "stdout", "") or "").splitlines() if x.strip()]
-    if helper.returncode == 0 and lines and not any(GH_HELPER in x for x in lines):
-        out.append(Check("warn", "git 對 github.com 的 credential helper 不是 gh：git push 不會用 session 的 GH_CONFIG_DIR", "sampan 不代設；要用 gh 的登入請自己確認 git config（gh auth setup-git 會改共用的設定）"))
-    elif helper.returncode != 0 or not lines:
-        out.append(Check("info", "git 沒有針對 github.com 設 credential helper：push 用哪個登入取決於全域的設定", "sampan 不代設"))
+            out.append(Check("warn", f"profile {name} 的 settings.json 的 env 設了 {'、'.join(hit)}：Claude 啟動後才套用，sampan 的 env -u 擋不住，會蓋過或改掉 GH_CONFIG_DIR", "從那個 env 區塊拿掉"))
+    helper = run(["git", "config", "--get-urlmatch", "credential.helper", "https://github.com"], cwd=str(cfg.home))
+    value = (getattr(helper, "stdout", "") or "").strip()
+    if helper.returncode >= 2:  # 127: no git; 3 and up: a config git cannot read
+        out.append(Check("info", "查不出 git 對 github.com 用哪個 credential helper（git 找不到或設定讀不了）", "sampan 不代設"))
+    elif helper.returncode == 0 and value and GH_HELPER not in value:
+        out.append(Check("warn", f"git 對 github.com 的 credential helper 不是 gh（{value[:60]}）：git push 不會用 session 的 GH_CONFIG_DIR", "sampan 不代設；要用 gh 的登入請自己確認 git config（gh auth setup-git 會改共用的設定）"))
+    elif helper.returncode != 0 or not value:
+        out.append(Check("info", "git 沒有針對 github.com 設 credential helper：push 用哪個登入取決於全域與系統的設定", "sampan 不代設"))
     return out
 
 

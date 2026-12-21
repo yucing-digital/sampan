@@ -407,11 +407,14 @@ def launch_cmd(cfg, row, *, profile=None, cwd=None):
                        env=envstore.launch_env(cfg, row))  # EnvProblem (a ValueError): the callers refuse before they stop or create anything
 
 
-def launch(cfg, tmux, target, row, *, profile=None, cwd=None, sleep, clear=True):
+def launch(cfg, tmux, target, row, *, profile=None, cwd=None, sleep, clear=True, line=None):
     """Clear the pane's input line and start the row's agent on its conversation, named by its alias (also the Remote
     Control name when the profile has it on). Returns the line sent; dry runs are the caller's business.
-    clear=False: a pane sampan has just created has no input to clear."""
-    line = launch_cmd(cfg, row, profile=profile, cwd=cwd)
+    clear=False: a pane sampan has just created has no input to clear.
+    line: the launch line the caller built (and checked) before it stopped or created anything; sent as it is, so the
+    environment is read once, at the point where it was still possible to refuse."""
+    if line is None:
+        line = launch_cmd(cfg, row, profile=profile, cwd=cwd)
     if clear:
         tmux.send_keys(target, "C-u")
     send_line(tmux, target, row.agent, line, sleep)

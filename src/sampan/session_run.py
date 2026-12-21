@@ -1259,7 +1259,12 @@ def cmd_move(cfg, run, out, name, dest, *, dry_run=False, sleep=time.sleep, time
     if not gate.passed:
         return 1
     launched = dataclasses.replace(row, session_id=session_id)  # the conversation running now (it may have changed)
-    cmd = steps.launch_cmd(cfg, launched, profile=new_prof, cwd=str(target))
+    try:  # built once, here, before the agent is asked to exit; steps.launch sends this very line later
+        cmd = steps.launch_cmd(cfg, launched, profile=new_prof, cwd=str(target))
+    except envstore.EnvProblem as e:
+        gate.give_back()
+        out(f"❌ {e}；不動")
+        return 1
 
     def bg_look(dry=False, check_alive=False):
         """What _stay_out makes of Claude's background-work question (or an unreadable screen) in this pane, None when
@@ -1328,7 +1333,7 @@ def cmd_move(cfg, run, out, name, dest, *, dry_run=False, sleep=time.sleep, time
         # account is not logged in), restore and switch still find the conversation under the new profile
         out(f"⚠ {name}：登記表沒能改成 {new_prof}；之後 sampan save 會依實際狀態更新")
     treemarks.clear(cfg, rows=[row])  # started again by a move or a switch
-    steps.launch(cfg, tmux, pane.pane_id, launched, profile=new_prof, cwd=str(target), sleep=sleep)
+    steps.launch(cfg, tmux, pane.pane_id, launched, profile=new_prof, cwd=str(target), sleep=sleep, line=cmd)
     out(f"▶ {name}：{f'用 {new_prof}' if switching else f'在 {target}'} 接回 {session_id[:8]}")
     trusted, announced, redraw_left = False, False, None
     waiting = []  # filled when auto itself answered SKIP (slow redraw), so a SKIP chosen by the user is never mistaken for it

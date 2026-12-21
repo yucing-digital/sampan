@@ -124,6 +124,7 @@ def cmd_restart(cfg, run, out, ask, plan, *, own_pane=None, on_prompt=None, stop
     worst = 0
     bad = envstore.problems(cfg, list(plan.restart) + list(plan.resume))  # 0.43: before anything is stopped
     if bad:
+        worst = 1  # something asked for was refused
         plan = RestartPlan([n for n in plan.restart if n not in bad], [n for n in plan.resume if n not in bad],
                            list(plan.skip) + [(n, f"env 不合格，沒有動：{w}") for n, w in bad.items()])
     if plan.restart:
