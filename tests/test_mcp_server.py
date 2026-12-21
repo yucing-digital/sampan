@@ -871,6 +871,7 @@ class NewSessionToolTest(Base):
     def test_new_session_role_needs_name_at_sha8_of_an_approved_role(self):
         import dataclasses as dc
         import hashlib
+
         from sampan import config, roles
         src = Path(self._tmp.name) / "src"
         src.mkdir()

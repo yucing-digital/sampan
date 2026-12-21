@@ -2,16 +2,15 @@
 import dataclasses
 import hashlib
 import json
-import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from sampan import cli, config, definitionscmd, deliver, doctor, dispatch, person, registry, roles, send
+from sampan import cli, config, definitionscmd, deliver, dispatch, doctor, person, registry, roles, send
 from sampan.registry import Row, load_rows, write_rows
 from tests.fakes import FakeRunner
-from tests.helpers import TOML, make_env, status_row
+from tests.helpers import TOML, make_env
 from tests.test_send import CALLER_A, ID_B, NOW, SID_B, Base
 
 TEXT = "你是 reviewer。\n只看 diff。\n"
