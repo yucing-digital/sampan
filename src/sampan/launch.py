@@ -86,21 +86,26 @@ def codex_env(cfg):
 
 
 def launch_line(cfg, agent, profile_name, *, resume=None, session_id=None, cwd=None, prompt_file=None,
-                name=None, model=None):
+                name=None, model=None, env=None):
+    """env: (variables to set, variables to unset) a person recorded for this session (envstore.launch_env, already
+    checked); None = none. They go in front of the profile's own, so the profile's CLAUDE_CONFIG_DIR / CODEX_HOME stay."""
+    extra_set, extra_unset = env if env else ({}, ())
     if resume is not None and not is_uuid(resume):
         # an empty or broken id makes claude/codex start a new conversation or show a picker: reattaching must never turn into a new conversation
         raise ValueError(f"對話 id {resume!r} 不是 UUID，不能接回")
     if agent == "codex":
         # when resuming from another directory Codex asks whether to use the recorded directory or the current one; an explicit -C avoids the question
         extra = ("-C", cwd) if cwd else ()
-        return shell_command(codex_argv(resume=resume, extra=extra, model=model), env_set=codex_env(cfg), cwd=cwd, prompt_file=prompt_file)
+        return shell_command(codex_argv(resume=resume, extra=extra, model=model), env_set={**codex_env(cfg), **extra_set},
+                             env_unset=tuple(extra_unset), cwd=cwd, prompt_file=prompt_file)
     profile = cfg.profiles[profile_name]
     argv = claude_argv(profile, resume=resume, session_id=session_id, name=name,
                        remote_control=name if name and remote_control_on(profile) else None, model=model)
     if profile.uses_home:
-        return shell_command(argv, env_set={}, env_unset=("CLAUDE_CONFIG_DIR",), cwd=cwd, prompt_file=prompt_file)
-    return shell_command(argv, env_set={"CLAUDE_CONFIG_DIR": str(profile.config_dir)}, cwd=cwd,
-                         prompt_file=prompt_file)
+        return shell_command(argv, env_set=dict(extra_set), env_unset=("CLAUDE_CONFIG_DIR", *extra_unset), cwd=cwd,
+                             prompt_file=prompt_file)
+    return shell_command(argv, env_set={"CLAUDE_CONFIG_DIR": str(profile.config_dir), **extra_set}, env_unset=tuple(extra_unset),
+                         cwd=cwd, prompt_file=prompt_file)
 
 
 def send_line(tmux, target, agent, line, sleep):

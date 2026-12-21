@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import actionlog, folder_cmd, registry, usage
+from . import actionlog, ctxstore, envstore, folder_cmd, registry, usage, wakeswitch
 from .clock import now_iso, now_stamp
 from .config import ConfigError, load_config
 from .config_edit import NAME_RE, _k, _s, append_section, remove_profile, remove_table, rename_profile, set_profile_flag
@@ -327,17 +327,22 @@ def _resume_line(cfg, p, row):
     """The manual resume command for a row of a profile no longer in the config (launch_line can't look it up)."""
     if not is_uuid(row.session_id):
         return f"  對話 id {row.session_id}"
+    try:  # 0.43: the environment the session ran with; one that does not pass is no line at all (it would run without it)
+        extra_set, extra_unset = envstore.launch_env(cfg, row)
+    except envstore.EnvProblem:
+        return f"  對話 id {row.session_id}（env 紀錄不合格，沒有給接回指令）"
     if p.agent == "codex":
         env = {} if p.config_dir == cfg.home / ".codex" else {"CODEX_HOME": str(p.config_dir)}
         line = shell_command(codex_argv(resume=row.session_id, extra=("-C", row.cwd) if row.cwd else (),
                                        model=row.model or None),
-                             env_set=env, cwd=row.cwd or None)
+                             env_set={**env, **extra_set}, env_unset=extra_unset, cwd=row.cwd or None)
     else:
         line = shell_command(claude_argv(p, resume=row.session_id, name=row.tmux,
                                          remote_control=row.tmux if row.tmux and remote_control_on(p) else None,
                                          model=row.model or None),
-                             env_set={} if p.uses_home else {"CLAUDE_CONFIG_DIR": str(p.config_dir)},
-                             env_unset=("CLAUDE_CONFIG_DIR",) if p.uses_home else (), cwd=row.cwd or None)
+                             env_set=dict(extra_set) if p.uses_home else {"CLAUDE_CONFIG_DIR": str(p.config_dir), **extra_set},
+                             env_unset=(("CLAUDE_CONFIG_DIR",) if p.uses_home else ()) + tuple(extra_unset),
+                             cwd=row.cwd or None)
     return f"  對話還在：{line}"
 
 
@@ -395,5 +400,10 @@ def cmd_profile_forget(cfg, run, out, ask, name, *, proc_root=PROC_ROOT):
     if err:
         out(f"⚠ 額度紀錄 {usage.usage_path(cfg, name)} 刪不掉（{err}）")
     for r in hit:
-        out(_resume_line(cfg, p, r))
+        out(_resume_line(cfg, p, r))  # before the env records go: the line shows the environment the session ran with
+    for r in hit:  # 0.43: the rows are gone, so are the records that hung on their ids (ctx and wake were never cleaned here)
+        if r.id:
+            wakeswitch.forget(cfg.state_dir, r.id)
+            ctxstore.forget(cfg.state_dir, r.id)
+            envstore.forget(cfg.state_dir, r.id)
     return 0

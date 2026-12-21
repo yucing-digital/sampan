@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import actionlog
+from . import actionlog, envstore
 from .claude_state import read_session_files
 from .launch import launch_line, remote_control_on, send_line
 from .procs import claude_pids, list_procs
@@ -403,7 +403,8 @@ def _on_disconnect(menu):
 def launch_cmd(cfg, row, *, profile=None, cwd=None):
     """The line `launch` sends (also what dry runs print): resume the row's conversation, named by its alias."""
     return launch_line(cfg, row.agent, profile or row.profile, resume=row.session_id, cwd=cwd,
-                       name=display_name(row), model=getattr(row, "model", "") or None)
+                       name=display_name(row), model=getattr(row, "model", "") or None,
+                       env=envstore.launch_env(cfg, row))  # EnvProblem (a ValueError): the callers refuse before they stop or create anything
 
 
 def launch(cfg, tmux, target, row, *, profile=None, cwd=None, sleep, clear=True):

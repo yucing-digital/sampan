@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import actionlog, folder_cmd, folders, ids, limits, roles, steps, treemarks
+from . import actionlog, envstore, folder_cmd, folders, ids, limits, roles, steps, treemarks
 from .claude_state import move_transcript, transcript_carry, transcript_problem
 from .clock import now_iso
 from .codex_state import _is_codex, codex_pid_in_pane, find_rollout
@@ -301,13 +301,17 @@ def cmd_new(cfg, run, out, name, target, cwd, *, folder=None, **kw):
 
 def _cmd_new(cfg, run, out, name, target, cwd, *, dry_run=False, sleep=time.sleep, timeout=15, uuid4=uuid.uuid4,
              on_prompt=None, wait=True, message=None, caller=None, notify=None, trust=False, model=None,
-             over_limit=False, ask_limit=None, role=None):
+             over_limit=False, ask_limit=None, role=None, env=None):
     """target: claude:<profile>, <profile> (taken as claude) or codex.
 
     role: `name` or `name@sha8` of an approved role (roles.py, 0.42). The first message gets the one-line role guide in
     front (alone when there is no message), and the row records the role. Refused when it is not approved.
 
     model: start the agent with `--model <model>` (Codex: `-m`) and record it on the row.
+
+    env: {KEY: value} a person asked for (`sampan new --env`; envstore.ALLOWED only). Claude only: the row's id is chosen
+    first and the record written before the tmux session exists, so a record that cannot be written stops before anything
+    is created; Codex is not registered until it has a conversation, so there is no id to put the record under (refused).
 
     wait=False: return as soon as the launch command is sent (the ui's n then goes straight into tmux and the user answers the startup menu there). A Claude row is
     registered before launching; Codex only has a conversation once the first prompt is sent, and sampan save registers it afterwards.
@@ -342,6 +346,16 @@ def _cmd_new(cfg, run, out, name, target, cwd, *, dry_run=False, sleep=time.slee
         if problem := model_problem(model):
             out(f"❌ {problem}")
             return 2
+    row_id, env_pair = "", None
+    if env:
+        if agent == "codex":
+            out("❌ Codex 還不能用 --env（它要等第一個對話才登記，env 掛不上）：先 sampan new，登記後 sampan env set，再重開（sampan restart）")
+            return 2
+        for key, value in env.items():
+            if why := envstore.value_problem(key, value):
+                out(f"❌ --env {key}：{why}")
+                return 2
+        row_id, env_pair = ids.new_id(), (dict(env), envstore.unset_for(env))
     tmux = Tmux(run)
     if _load(cfg, out) is None:  # registry broken: stop first, so no unregistered empty session is left behind
         return 2
@@ -350,7 +364,7 @@ def _cmd_new(cfg, run, out, name, target, cwd, *, dry_run=False, sleep=time.slee
     if not gate.passed:
         return 2
     session_id = str(uuid4()) if agent == "claude" else None
-    cmd = launch_line(cfg, agent, profile, session_id=session_id, name=name, model=model,
+    cmd = launch_line(cfg, agent, profile, session_id=session_id, name=name, model=model, env=env_pair,
                       prompt_file=outbox_path(cfg.state_dir, "<派工編號>") if message is not None else None)
     if dry_run:
         out(f"[dry-run] 建立 tmux session {name}（{cwd}）→ {cmd}")
@@ -364,7 +378,7 @@ def _cmd_new(cfg, run, out, name, target, cwd, *, dry_run=False, sleep=time.slee
             out(f"❌ {d}")
             return 2
         did = d.id
-        cmd = launch_line(cfg, agent, profile, session_id=session_id, name=name, model=model,
+        cmd = launch_line(cfg, agent, profile, session_id=session_id, name=name, model=model, env=env_pair,
                           prompt_file=outbox_path(cfg.state_dir, did))
 
     def abort(reason):
@@ -372,16 +386,29 @@ def _cmd_new(cfg, run, out, name, target, cwd, *, dry_run=False, sleep=time.slee
         if did is not None:
             abort_new(cfg, did, reason, now=datetime.now(timezone.utc))
 
+    if env_pair:  # before the tmux session exists: a record that cannot be written stops here, with nothing created
+        try:
+            for key, value in env_pair[0].items():
+                envstore.set_value(cfg.state_dir, row_id, key, value, session_id)
+        except (envstore.EnvError, OSError) as e:
+            envstore.forget(cfg.state_dir, row_id)
+            abort("env 紀錄寫不進去，開場訊息沒送")
+            out(f"❌ env 紀錄寫不進去（{e}），什麼都沒建")
+            return 2
     pane = tmux.new_session(name, cwd)
     if pane is None:
         abort("tmux session 沒開起來，開場訊息沒送")
+        if row_id:
+            envstore.forget(cfg.state_dir, row_id)
         out(f"❌ tmux new-session 失敗：{name}")
         return 1
     if agent == "claude":
-        row = Row(name, "claude", profile, session_id, cwd, "active", now_iso(), tmux.server_id() or "", None, ids.new_id(),
+        row = Row(name, "claude", profile, session_id, cwd, "active", now_iso(), tmux.server_id() or "", None, row_id or ids.new_id(),
                   model=model or "", role=role_name, role_sha=role_sha, role_sid=session_id if role_name else "")
         if not _register(cfg, out, row):
             abort("session 沒登記成功，開場訊息沒送")
+            if row_id:
+                envstore.forget(cfg.state_dir, row_id)
             return 2
         tmux.set_session_id(name, row.id)
         send_line(tmux, pane, agent, cmd, sleep)
@@ -791,6 +818,10 @@ def cmd_forget(cfg, run, out, name, *, dry_run=False):
         else:
             write_rows(cfg.registry_path, [r for r in rows if r is not row], now_iso(), cfg.history_dir, machine=registry_machine(cfg))
             out(f"✔ 已從登記表移除 {name}")
+    try:  # read before the session's env record goes: the line shows the environment it ran with
+        hint = f"  對話還在：{launch_line(cfg, row.agent, row.profile, resume=row.session_id, cwd=row.cwd, name=display_name(row), model=row.model or None, env=envstore.launch_env(cfg, row))}"
+    except (ValueError, KeyError):  # EnvProblem is a ValueError: no line is better than one that runs without its env
+        hint = f"  對話 id {row.session_id}"
     if not dry_run:
         _end_local_membership(cfg, out, row.id)
         if row.id:
@@ -798,11 +829,9 @@ def cmd_forget(cfg, run, out, name, *, dry_run=False):
             wakeswitch.forget(cfg.state_dir, row.id)  # its own lock, not the registry's
             from . import ctxstore
             ctxstore.forget(cfg.state_dir, row.id)  # also its own lock
+            envstore.forget(cfg.state_dir, row.id)
         folder_cmd.sync_session(cfg, out, "forget", name)  # after the lock: the registry lock is not reentrant
-    try:
-        out(f"  對話還在：{launch_line(cfg, row.agent, row.profile, resume=row.session_id, cwd=row.cwd, name=display_name(row), model=row.model or None)}")
-    except (ValueError, KeyError):
-        out(f"  對話 id {row.session_id}")
+    out(hint)
     return 0
 
 
@@ -1201,6 +1230,9 @@ def cmd_move(cfg, run, out, name, dest, *, dry_run=False, sleep=time.sleep, time
     if bad_id:
         out(f"❌ {name}：{bad_id}，不動")
         return 1
+    if why := envstore.problem(cfg, row):  # 0.43: before the agent is asked to exit
+        out(f"❌ {why}；不動")
+        return 1
     where = elsewhere.get(session_id)
     if where is not None:
         out(f"❌ {name}：這個對話已在 {where} 執行，不重複開")
@@ -1403,6 +1435,9 @@ def rehome_stopped(cfg, run, out, name, row, profile, *, dry_run=False, launch=T
         return 2
     if not Path(row.cwd).is_dir():
         out(f"❌ {name}：目錄不存在 {row.cwd}，不換")
+        return 2
+    if launch and (why := envstore.problem(cfg, row)):  # 0.43: it is launched right after: nothing is moved for a launch that cannot happen
+        out(f"❌ {why}；不換")
         return 2
     from .restore import _observe, _old_agent_alive
     try:

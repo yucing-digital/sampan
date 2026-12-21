@@ -1,7 +1,7 @@
 """Restart named sessions: stop the idle ones, then reattach exactly those in the background (never going in)."""
 from dataclasses import dataclass
 
-from . import actionlog
+from . import actionlog, envstore
 from .status import LABELS, State
 from .textwidth import text_width
 
@@ -122,6 +122,10 @@ def cmd_restart(cfg, run, out, ask, plan, *, own_pane=None, on_prompt=None, stop
     restore_fn = restore_fn or restore.cmd_restore
     s, left, why = [], [], {}
     worst = 0
+    bad = envstore.problems(cfg, list(plan.restart) + list(plan.resume))  # 0.43: before anything is stopped
+    if bad:
+        plan = RestartPlan([n for n in plan.restart if n not in bad], [n for n in plan.resume if n not in bad],
+                           list(plan.skip) + [(n, f"env 不合格，沒有動：{w}") for n, w in bad.items()])
     if plan.restart:
         limits.hold_places(cfg, plan.restart)  # a `new` while these stop must not take their places
         try:

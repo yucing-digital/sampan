@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import actionlog, codex_daemon, limits, steps, treemarks
+from . import actionlog, codex_daemon, envstore, limits, steps, treemarks
 from .claude_state import NO_TRANSCRIPT, transcript_problem
 from .codex_state import _is_codex, codex_pid_in_pane, find_rollout
 from .observe import agent_sessions, live_by_pane
@@ -78,6 +78,8 @@ def _blocker(cfg, row, live, alive):
     bad_id = id_problem(row.session_id)
     if bad_id:
         return bad_id
+    if why := envstore.problem(cfg, row):  # 0.43: before anything is created; an env that does not pass is no launch at all
+        return why
     where = live.by_id.get(row.session_id)
     if where is not None:
         return f"這個對話已在 {where} 執行，不重複開"
@@ -216,6 +218,9 @@ def _launch(cfg, tmux, row, live, out, sleep, dry_run):
     """Start one row. Returns the pane id it was sent to; None on dry-run or when tmux new-session fails."""
     pane = next((p for p in live.panes if p.session == row.tmux and p.command in SHELLS), None)
     cwd = row.cwd if pane else None  # a new session starts in row.cwd (new-session -c)
+    if why := envstore.problem(cfg, row):  # the last guard, before tmux new-session: _blocker has asked already
+        out(f"{'[dry-run] ' if dry_run else ''}❌ {why}")
+        return None
     if dry_run:
         cmd = steps.launch_cmd(cfg, row, cwd=cwd)
         out(f"[dry-run] {row.tmux}：{'送進既有 shell pane' if pane else '建立 tmux session'} → {cmd}")
@@ -328,6 +333,8 @@ def start_one(cfg, run, name, *, sleep, out=lambda _l: None, alive=os.kill, targ
     name = row.tmux
     if row.state == "retired":
         return f"{name} 是 retired（已停止）；先 sampan activate {name}"
+    if why := envstore.problem(cfg, row):  # before the profile switch moves a transcript and before anything is started
+        return why
     try:
         live = _observe(cfg, run)
     except TmuxUnreadable as e:

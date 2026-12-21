@@ -41,6 +41,7 @@ def build_parser():
     nw.add_argument("--folder", help="放進這個資料夾（沒有就建；用 / 分層）；開成功才記")
     nw.add_argument("--message", help="開場訊息，當作 agent 啟動時的第一個 prompt（會建一筆派工）；- 從 stdin 讀")
     nw.add_argument("--role", help="核准過的角色（sampan definitions approve）：開場訊息前面加一行指向角色檔的引導，之後 /clear 再送訊息時會補回。可寫 名稱 或 名稱@sha8")
+    nw.add_argument("--env", action="append", metavar="KEY=VALUE", help="這個 session 啟動時帶的環境變數（0.43，只有你自己在一般終端機能用；只收 GH_CONFIG_DIR=<資料夾>）：Claude 用；Codex 要登記後再 sampan env set")
     nw.add_argument("--model", help="這個 session 用的模型（Claude 的 --model、Codex 的 -m，例如 opus[1m]、sonnet、gpt-6.3-astra）；記在登記表，之後每次啟動都帶；只影響這個 session")
     rs = sub.add_parser("restore", help="挑選並逐一接回登記表裡的原對話（不開新對話、不送訊息）")
     rs.add_argument("names", nargs="*", help="只看這些 session（有終端機時會先確認）")
@@ -255,6 +256,10 @@ def build_parser():
     cx.add_argument("action", choices=["role", "limit", "show"])
     cx.add_argument("args", nargs="*", help=argparse.SUPPRESS)
     cx.add_argument("--clear", action="store_true", help="清掉這個 session 的標籤或門檻")
+    ev = sub.add_parser("env", usage="sampan env set <session> GH_CONFIG_DIR=<資料夾> | unset <session> [KEY] | show [session]",
+                        help="每個 session 啟動時帶的環境變數（0.43，只收 GH_CONFIG_DIR：這個 session 預設用哪個 gh 登入）：set／unset 只有你自己在一般終端機能用，下次啟動才生效；show 看現況")
+    ev.add_argument("action", choices=["set", "unset", "show"])
+    ev.add_argument("args", nargs="*", help=argparse.SUPPRESS)
     df = sub.add_parser("definitions", usage="sampan definitions list | show <名稱> | approve <名稱> --sha <完整 sha>",
                         help="角色定義（0.42）：list 看有哪些、show 看全文與 sha、approve 核准一版（只有你自己在一般終端機能核准）")
     df.add_argument("action", choices=["list", "show", "approve"])
@@ -1238,6 +1243,9 @@ def _dispatch(cfg, args):
     if cmd == "ctx":
         from .ctxcmd import cmd_ctx
         return cmd_ctx(cfg, run, out, args.action, list(args.args), clear=args.clear)
+    if cmd == "env":
+        from .envcmd import cmd_env
+        return cmd_env(cfg, run, out, args.action, list(args.args))
     if cmd == "definitions":
         from .definitionscmd import cmd_definitions
         return cmd_definitions(cfg, out, args.action, list(args.args), sha=args.sha)
@@ -1369,6 +1377,16 @@ def _dispatch(cfg, args):
                 extra["role"] = args.role
             if args.model is not None:
                 extra["model"] = args.model
+            if args.env:
+                from . import envstore
+                env = {}
+                for text in args.env:
+                    parsed = envstore.parse_pair(text, cfg.home)
+                    if isinstance(parsed, str):
+                        out(f"❌ --env {text!r}：{parsed}")
+                        return 2
+                    env[parsed[0]] = parsed[1]
+                extra["env"] = env
             over = _over_limit(cfg, run, args, out)
             if over is None:
                 return 2

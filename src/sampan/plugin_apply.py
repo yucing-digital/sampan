@@ -9,7 +9,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import actionlog, config_edit
+from . import actionlog, config_edit, envstore
 from .clock import now_stamp
 from .config import SOURCE_RULE, redact, same_source, strip_credentials, usable_source, valid_source
 from .fsutil import atomic_write
@@ -390,12 +390,20 @@ def restart_profiles(cfg, run, out, ask, profiles, *, own_pane=None, on_prompt=N
     for p in profiles:
         s, left = [], []
         held = _running_of(cfg, run, p, own_pane)
+        only = ()
+        if held and (bad := envstore.problems(cfg, held)):  # 0.43: an env that does not pass is no restart; nothing of it is stopped
+            for n in sorted(bad):
+                out(f"↷ {n}：env 不合格，沒有停也沒有重開：{bad[n]}")
+            held = [n for n in held if n not in bad]
+            only = tuple(held)
+            if not held:
+                continue
         if held:
             limits.hold_places(cfg, held)  # a `new` while these stop must not take their places
             if _memory_red(cfg, run):
                 out("記憶體紅燈：重開會一個一個來；要晚一點再按 R 也可以")
         worst = max(worst, stop_fn(cfg, run, out, profile=p, own_pane=own_pane, stopped=s, left=left, why=why,
-                                   timeout=90))
+                                   timeout=90, **({"names": only} if only else {})))
         limits.let_go(cfg, [n for n in held if n not in s])  # the ones that kept running need no place
         if s:
             worst = max(worst, restore_fn(cfg, run, out, ask, names=tuple(s), confirm=False, on_prompt=on_prompt,

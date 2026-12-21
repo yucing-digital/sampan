@@ -619,6 +619,72 @@ def _roles(cfg):
     return out
 
 
+TOKEN_EXPORT = re.compile(r"^\s*(?:export\s+)?(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN)=", re.M)
+RC_FILES = (".zshenv", ".zprofile", ".zshrc", ".zlogin", ".bash_profile", ".bashrc", ".profile")
+GH_HELPER = "gh auth git-credential"
+
+
+def _env(cfg, run):
+    """Per-session environment (0.43, env/<id>.json): nothing at all without a record. A record that cannot be read or does
+    not pass (warn: that session's launch is refused), a record whose session is gone (info), and what can put a gh token
+    back in front of GH_CONFIG_DIR: a token exported in a shell rc file or in a profile's settings.json `env` block (warn:
+    `env -u` only clears what the shell passed in), and a github.com credential helper that is not gh (warn: `git push`
+    would not use the login). Reads only; sampan never sets the helper."""
+    from . import envstore
+    try:
+        ids_ = envstore.all_ids(cfg.state_dir)
+    except envstore.EnvError as e:
+        return [Check("warn", str(e), "env 紀錄讀不了，裡面有紀錄的 session 都不會被啟動；修好權限或移走 state/env/")]
+    if not ids_:
+        return []
+    try:
+        regs = {r.id: r for r in load_rows(cfg.registry_path, codex_profile=cfg.codex.profile)}
+    except RegistryError:
+        regs = {}
+    out, in_use, profiles = [], False, set()
+    for sid in ids_:
+        row = regs.get(sid)
+        try:
+            rec = envstore.load(cfg.state_dir, sid)
+        except envstore.EnvError as e:
+            out.append(Check("warn", f"{row.tmux if row else sid[:8]}：{e}", "這個 session 不會被啟動；sampan env unset 清掉後重設"))
+            continue
+        if row is None:
+            out.append(Check("info", f"env 紀錄 {sid[:8]} 的 session 已不在登記表（孤兒）", f"可以刪掉 {envstore.path(cfg.state_dir, sid)}"))
+            continue
+        for key, value in (rec.env if rec else {}).items():
+            in_use = True
+            if why := envstore.value_problem(key, value):
+                out.append(Check("warn", f"{row.tmux}：env {key} 不合格（{why}）：它不會被啟動", f"sampan env set {row.tmux} 重設，或 sampan env unset {row.tmux}"))
+        if row.agent == "claude" and row.profile in cfg.profiles:
+            profiles.add(row.profile)
+    if not in_use:
+        return out
+    for rc in RC_FILES:
+        try:
+            text = (Path(cfg.home) / rc).read_text(errors="replace")
+        except OSError:
+            continue
+        if hit := sorted(set(TOKEN_EXPORT.findall(text))):
+            out.append(Check("warn", f"~/{rc} 匯出了 {'、'.join(hit)}：Claude 的 shell 工具可能又讀進去，蓋過 session 的 GH_CONFIG_DIR", "從 rc 檔拿掉，改在需要的地方才設"))
+    for name in sorted(profiles):
+        try:
+            data = json.loads((cfg.profiles[name].config_dir / "settings.json").read_text())
+        except (OSError, ValueError):
+            continue
+        block = data.get("env") if isinstance(data, dict) else None
+        hit = sorted(k for k in (block if isinstance(block, dict) else {}) if k in envstore.TOKEN_VARS)
+        if hit:
+            out.append(Check("warn", f"profile {name} 的 settings.json 的 env 設了 {'、'.join(hit)}：Claude 啟動後才套用，sampan 的 env -u 擋不住，會蓋過 GH_CONFIG_DIR", "從那個 env 區塊拿掉"))
+    helper = run(["git", "config", "--global", "--get-all", "credential.https://github.com.helper"])
+    lines = [x for x in (getattr(helper, "stdout", "") or "").splitlines() if x.strip()]
+    if helper.returncode == 0 and lines and not any(GH_HELPER in x for x in lines):
+        out.append(Check("warn", "git 對 github.com 的 credential helper 不是 gh：git push 不會用 session 的 GH_CONFIG_DIR", "sampan 不代設；要用 gh 的登入請自己確認 git config（gh auth setup-git 會改共用的設定）"))
+    elif helper.returncode != 0 or not lines:
+        out.append(Check("info", "git 沒有針對 github.com 設 credential helper：push 用哪個登入取決於全域的設定", "sampan 不代設"))
+    return out
+
+
 def _ctx(cfg):
     """The context check before a send (0.39): nothing at all when there is no [ctx] and no ctx.json. A wrong [ctx]
     value (warn), a ctx.json that cannot be read (warn: the check lets everything through), roles without pm while a
@@ -1335,6 +1401,7 @@ def run_checks(cfg, run, *, now, uid, sampan_path=None, proc_root=PROC_ROOT, whi
             + _wake(cfg)
             + _ctx(cfg)
             + _roles(cfg)
+            + _env(cfg, run)
             + _ctx_alerts(cfg, now)
             + _dispatch_store(cfg, run, rows_fn, start_of)
             + _transcript_retention(cfg)

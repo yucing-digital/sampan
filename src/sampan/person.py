@@ -18,7 +18,7 @@ UNSURE = "查不出是誰在執行（{reason}），請在一般終端機再試�
 
 PERSON = "person"
 ALLOWED = "allowed"
-FLAGS = "flags"  # only with --restore, --raw or --set-repo
+FLAGS = "flags"  # only with --restore, --raw, --set-repo or --env
 ACTIONS = "actions"  # decided per action, see ACTION_TABLE
 
 # every sub-command of build_parser(): a test reads the parser and fails when one is missing here
@@ -26,10 +26,11 @@ COMMAND_TABLE = {
     "stop": PERSON, "retire": PERSON, "restore": PERSON, "restart": PERSON, "switch": PERSON, "move": PERSON,
     "forget": PERSON, "rename": PERSON, "activate": PERSON,
     "send": FLAGS, "send-batch": FLAGS,
-    "dispatches": ACTIONS, "profile": ACTIONS, "wake": ACTIONS, "ctx": ACTIONS, "definitions": ACTIONS,
+    "dispatches": ACTIONS, "profile": ACTIONS, "wake": ACTIONS, "ctx": ACTIONS, "definitions": ACTIONS, "env": ACTIONS,
+    "new": FLAGS,  # 0.43: a new session is for anyone; --env (the gh login it starts with) is a person's
     # each has its own guard, or moves no session
     "ui": ALLOWED,  # the plain loop checks inside (ui.actions); the curses screen has a terminal
-    "claude": ALLOWED, "codex": ALLOWED, "new": ALLOWED, "adopt": ALLOWED, "alias": ALLOWED, "model": ALLOWED,
+    "claude": ALLOWED, "codex": ALLOWED, "adopt": ALLOWED, "alias": ALLOWED, "model": ALLOWED,
     "save": ALLOWED, "limits": ALLOWED, "rc": ALLOWED, "connect": ALLOWED, "channel": ALLOWED,
     "local-channel": ALLOWED, "hub": ALLOWED, "machine": ALLOWED, "folder": ALLOWED, "tree": ALLOWED,
     "notify": ALLOWED, "tree-op": ALLOWED, "mcp": ALLOWED, "status": ALLOWED, "plugins": ALLOWED, "doctor": ALLOWED, "migrate": ALLOWED,
@@ -52,6 +53,8 @@ ACTION_TABLE = {
     # 0.42: approving a role decides what new sessions are told to read; list and show only read
     ("definitions", "approve"): PERSON, ("definitions", "list"): ALLOWED, ("definitions", "show"): ALLOWED,
     ("definitions", None): ALLOWED,
+    # 0.43: which gh login a session starts with; show only reads
+    ("env", "set"): PERSON, ("env", "unset"): PERSON, ("env", "show"): ALLOWED, ("env", None): ALLOWED,
     ("ctx", "role"): PERSON, ("ctx", "limit"): PERSON, ("ctx", "show"): ALLOWED, ("ctx", None): ALLOWED,
 }
 
@@ -62,10 +65,12 @@ GUARDED_BY_CONFIRM = frozenset({"send", "send-batch", ("dispatches", "resend")})
 def label(cmd, args):
     """The command as the person would type it (for the refusal text)."""
     action = getattr(args, "action", None)
-    if cmd in ("dispatches", "profile", "wake", "token", "ctx", "definitions") and action:
+    if cmd in ("dispatches", "profile", "wake", "token", "ctx", "definitions", "env") and action:
         return f"sampan {cmd} {action}"
     if cmd == "update" and getattr(args, "set_repo", None) is not None:
         return "sampan update --set-repo"
+    if cmd == "new" and getattr(args, "env", None):
+        return "sampan new --env"
     return f"sampan {cmd}"
 
 
@@ -80,7 +85,7 @@ def needs_person(cmd, args, confirm=False):
         guarded = cmd in GUARDED_BY_CONFIRM
     if kind == FLAGS:
         kind = PERSON if (getattr(args, "restore", False) or getattr(args, "raw", False)
-                          or getattr(args, "set_repo", None) is not None) else ALLOWED
+                          or getattr(args, "set_repo", None) is not None or bool(getattr(args, "env", None))) else ALLOWED
     if kind != PERSON:
         return None
     if getattr(args, "dry_run", False):  # read-only: plans only
