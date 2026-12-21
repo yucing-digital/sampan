@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-21
+
 **Upgrading**: nothing to do first; the registry is not changed, so an older sampan that is still running keeps reading it. `TREE_RULES` is unchanged. **Downgrade**: before 0.43 the `env/` folder is not read: a session that had an env starts with the default gh login (the wide token) the next time it is reattached; run `sampan env show` first.
 
 ### Added
