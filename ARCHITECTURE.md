@@ -52,6 +52,18 @@ The hub (`hub/`, the `sampan hub` side on a hub host): `core.py` (machines, enve
   launchd job runs with `Umask` `077` so its logs there are private too.
 - No telemetry; the only network use is the version-tag check and what the user asks for: `U` / `sampan update`, and in the plugin screen `r`, `u`, `U` and a confirmed save (opening the screen reads only local files).
 
+## Registry versions
+
+From 0.45 a row key or header key of `registry.json` that sampan does not know is kept (`Row.extra` for a row) and written
+back, so a newer version can add a field without breaking the older processes that are still running. Such an older sampan
+keeps the value but neither maintains it (after a `/clear` or a switch it can be stale) nor obeys it. So:
+
+- A field that only describes or remembers something may be added without raising `VERSION`, if a stale value is harmless.
+- **A field that restricts** (forbids, locks, never stop, never start) **must raise `VERSION`**, so that an older sampan
+  refuses the file instead of ignoring the restriction. The same for a change of what an existing field means.
+- 0.44 and older refuse a file with a row key they do not know (nothing is overwritten); a header key they do not know
+  they ignore, and drop on their next write.
+
 ## Data files
 
 | Path | Content |

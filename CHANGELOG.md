@@ -5,6 +5,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-21
+
+**Upgrading**: nothing to do first; the registry file is written as before. `TREE_RULES` is unchanged. Sessions still have to be reconnected (`/mcp` → sampan → Reconnect) or restarted to run the new code; the notice printed by this update is still 0.44's judgement. **Downgrade**: keeping unknown keys starts with 0.45. 0.44 and older refuse a registry with a row key they do not know (nothing is overwritten), and they silently **drop an unknown header key** at their next write.
+
+### Added
+- **The registry keeps what it does not know.** A row key or header key written by a newer sampan is read and written back instead of refusing the file (rows) or dropping it (header). It is kept, not maintained and not obeyed, so a new field that restricts something still raises `VERSION` (ARCHITECTURE.md, "Registry versions").
+- `sampan doctor` lists the sessions whose `sampan mcp serve` has to be reconnected.
+
+### Changed
+- **Old or new is decided by the version a `mcp serve` started with** (its heartbeat), in the update notice, `doctor`, `sampan web` and `sampan tree enable`: another version than the installed one (also after a downgrade) is listed; the same release installed again is not. The start time against the install time remains the fallback (no heartbeat, a dev build).
+
+### Not in this version
+- Reloading `mcp serve` by itself after an upgrade.
+
 ## [0.44.0] - 2026-12-21
 
 **Upgrading**: nothing to do first; the registry is not changed. `TREE_RULES` is unchanged. Restart the Claude sessions (or `/mcp` → Reconnect) to get the `list_services` tool. **Downgrade**: before 0.44 `services.json` is not read: the service directory and `list_services` are simply not there; the file stays.

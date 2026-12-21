@@ -9,7 +9,7 @@ from unittest import mock
 
 from sampan import cli, status
 from sampan.launch import claude_argv, launch_line
-from sampan.registry import Observed, RegistryError, Row, load_rows, merge, write_rows
+from sampan.registry import Observed, Row, load_rows, merge, write_rows
 from sampan.send import TERMINAL
 from sampan.session_run import MODEL_MAX, cmd_model, cmd_new, model_problem
 from sampan.steps import launch_cmd
@@ -57,17 +57,13 @@ class RegistryTest(unittest.TestCase):
         self.write([Row("a", "claude", "alice", A, "/c", model="opus", **row)])  # nothing changed
         self.assertEqual(len(list(self.cfg.history_dir.glob("registry-*.json"))), snaps)
 
-    def test_a_registry_with_a_key_this_sampan_does_not_know_is_refused_not_overwritten(self):
-        # what an older sampan does with a row that has `model`: the same fail-closed path as for any unknown key
-        data = self.raw() if self.cfg.registry_path.exists() else None
+    def test_a_key_this_sampan_does_not_know_survives_a_rewrite(self):
         self.write([Row("a", "claude", "alice", A, "/c")])
         data = self.raw()
         data["sessions"][0]["from_the_future"] = "x"
         self.cfg.registry_path.write_text(json.dumps(data))
-        before = self.cfg.registry_path.read_bytes()
-        with self.assertRaises(RegistryError):
-            load_rows(self.cfg.registry_path)
-        self.assertEqual(self.cfg.registry_path.read_bytes(), before)
+        self.write(load_rows(self.cfg.registry_path))
+        self.assertEqual(self.raw()["sessions"][0]["from_the_future"], "x")
 
     def test_save_keeps_the_model(self):
         old = [Row("a", "claude", "alice", A, "/c", id="id-a", model="sonnet[1m]")]

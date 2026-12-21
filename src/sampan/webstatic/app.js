@@ -55,7 +55,7 @@
     if (!c || c.tokens === null || c.tokens === undefined) return "-";
     return Math.round(c.tokens / 1000) + "k / " + Math.round(c.limit / 1000) + "k" + (c.warn ? " ⚠" : "");
   }
-  var MCP = { stale: "升版前啟動（在該 session 輸入 /mcp、選 sampan、Reconnect）", none: "沒有 sampan 行程", unknown: "無法判斷" };
+  var MCP = { stale: "跟安裝的版本不同（在該 session 輸入 /mcp、選 sampan、Reconnect）", none: "沒有 sampan 行程", unknown: "無法判斷" };
 
   function overview(root, filter) {
     return api("/api/overview").then(function (d) {
@@ -156,7 +156,7 @@
         ["ctx 模式 / 上限", (s.ctx || {}).mode + " / " + (s.ctx || {}).limit], ["tree", (s.tree || {}).mode]])));
       root.appendChild(h("h2", {}, "profile"));
       root.appendChild(h("table", {}, h("tbody", {}, (s.profiles || []).map(function (p) { return h("tr", {}, h("td", {}, p.name), h("td", {}, p.disabled ? "已停用" : ""), h("td", {}, p.owner)); }))));
-      root.appendChild(h("h2", {}, "sampan 行程（升版前啟動的）"));
+      root.appendChild(h("h2", {}, "sampan 行程（跟安裝的版本不同的）"));
       var pr = s.processes || {};
       root.appendChild(pr.installed_known ? (pr.stale.length ? h("table", {}, h("tbody", {}, pr.stale.map(function (p) { return h("tr", {}, h("td", {}, p.command), h("td", {}, p.where || "（tmux 外）"), h("td", { class: "mono" }, p.pids.join(", "))); }))) : h("p", { class: "ok" }, "沒有")) : h("p", { class: "muted" }, "無法判斷（讀不到安裝時間）"));
       root.appendChild(h("h2", {}, "診斷"));

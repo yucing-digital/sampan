@@ -113,7 +113,9 @@ MCP `list_sessions` 頂層多一個 `limits`：`running`、`starting`、`limit`�
 | `role_sid` | 選填（0.42）：角色最近一次放進的那段對話的 id；之後對話 id 變了（`/clear`），下一則訊息會再補一行角色引導。沒有角色就沒有這個 key。**舊版 sampan 讀到有這三個 key 的登記表會拒絕（不會覆蓋檔案）**，而且只要有一列帶 role，還在跑的舊版 `mcp serve`、畫面、watcher 一讀就全壞；降版前先 `sampan forget` 這些用過角色的 session（沒有指令能只拿掉角色）。每次 `/clear` 後第一則訊息送出時會寫一次登記表，所以多一份歷史快照 |
 | `alias` | 別名：自由文字、不可空白、不含控制字元、最長 50 字；`""` 是沒設（以名稱代替）。改別名不動 tmux 也不動 id，下次啟動才套用到 Claude 的 `--name` 與 Remote Control 名稱 |
 
-`version = 1`、`2` 的舊檔仍可讀（缺的 `agent` 視為 `claude`、`pid` 視為 `null`、`id` 與 `alias` 由 `sampan migrate` 補上），0.15 寫入時一律是 3。0.14 以前的 sampan 讀到 3 會拒絕、不覆蓋；要降到 0.14 就先降到 0.16、在那裡跑 `sampan migrate --revert`（見下）。每次改寫前，若 session 有實際變動（`seen_at`、`pid`、`server` 不算），會把舊檔複製到 `history/registry-<時間>.json`（保留最近 20 份）。時間（`saved_at`、`seen_at`、歷史檔名）一律以 UTC 寫入（`+00:00`），畫面上顯示時才換成本地時間；舊版留下的歷史檔名可能是本地時間。
+`version = 1`、`2` 的舊檔仍可讀（缺的 `agent` 視為 `claude`、`pid` 視為 `null`、`id` 與 `alias` 由 `sampan migrate` 補上），0.15 寫入時一律是 3。0.45 起，列與檔頭裡不認得的欄位會保留、原樣寫回（降版的限制見下一段）。0.14 以前的 sampan 讀到 3 會拒絕、不覆蓋；要降到 0.14 就先降到 0.16、在那裡跑 `sampan migrate --revert`（見下）。每次改寫前，若 session 有實際變動（`seen_at`、`pid`、`server` 不算），會把舊檔複製到 `history/registry-<時間>.json`（保留最近 20 份）。時間（`saved_at`、`seen_at`、歷史檔名）一律以 UTC 寫入（`+00:00`），畫面上顯示時才換成本地時間；舊版留下的歷史檔名可能是本地時間。
+
+**不認得的欄位（0.45 起）**：較新版本加的欄位，0.45 以後的 sampan 讀得進來、寫回時原樣保留，但**不會跟著更新、也不會照著做**（例如 `/clear` 或換 profile 後，跟對話有關的值可能過期）。限制類的新欄位仍會升 `version`，讓舊版拒讀。**降版的範圍**：降到 0.44 以前，列裡有那一版不認得的欄位時整份拒讀（不會覆蓋檔案、也不會丟欄位），跟以前一樣；**檔頭**（`version`、`machine`、`saved_at`、`sessions` 以外的 key）0.44 以前會忽略，**下次寫回時丟掉**。
 
 ## `env/<登記表 id>.json`（`version = 1`，在狀態資料夾裡，0.43）
 
@@ -334,6 +336,7 @@ sampan rc <名稱…> | --all | --profile <p>   [--dry-run] [--yes]
 - `sampan doctor` 顯示登記表、資料夾與派工的資料版本與最近一次備份；派工資料庫讀不了時報錯，登記表讀不了時警告。
 - 0.17 的遷移失敗（結束碼 2）時只有派工相關的指令停用，其他指令照常；失敗時 `dispatches.json` 沒動。
 - 升級後，還在跑舊版 `sampan mcp serve` 的 session 讀不懂新登記表與派工資料庫，它的 sampan 工具會失敗，直到該 session 重開；每個 session 重開一次（畫面按 `S`，或 `sampan restart`）。`sampan update`、畫面按 `U` 之後，以及 0.16 升上 0.17 後第一個印得出訊息的指令，都會印一次提醒：哪些 session 要重開、Codex 的 sampan 工具表要再跑 `sampan mcp install`。重開之前，它們用 sampan 送訊息會失敗；收件端會先用貼全文。Claude 的 session 也可以不重開：在該 session 輸入 `/mcp`、選 sampan、Reconnect，Claude Code 會重新啟動它的 `sampan mcp serve`（換成新行程，對話不丟；0.39.4 在 Claude Code 2.1.352 實測，每個 session 要各做一次）。`/mcp` 只救 Claude 的 `mcp serve`，`hub serve`、`connect` daemon、開著的 sampan 畫面要各自重啟；Codex 的 MCP 重連沒測過。心跳（`inboxes.version`）從 0.39.4 起記行程啟動時的版本，所以沒換新的行程不會再顯示成新版（只對 0.39.4 以後啟動的行程成立；還在跑 0.39.3 程式的行程換新之前仍會報安裝的版本）。0.39.4 以後的心跳版本帶 `;boot` 記號（`0.39.4;boot;channel;local`）：沒有記號的版本不可信（0.39.3 以前每次心跳都從磁碟重讀版本），不能用它判斷行程新舊，要比行程啟動時間和安裝時間。
+- **哪些 session 要重連（0.45）**：`sampan doctor`（「要重連 sampan MCP 的 session」）、`sampan update`／`U` 之後的提醒、`sampan tree enable` 的舊行程檢查和網頁用同一個判斷：心跳記的啟動版本跟現在安裝的版本不同（升版或降版都算）就要重連；相同的正式版就不用，就算套件在行程啟動後重裝過。沒有這種心跳（沒登記的 session、0.39.3 以前的行程、不是 `mcp serve` 的 sampan 行程）、版本讀不到、或開發版版本字串相同時，照舊比行程啟動時間和安裝時間。升 0.45 這一次，`sampan update` 印的提醒還是舊版的判斷。
 
 ## `machine.toml` 與 `sampan machine`
 

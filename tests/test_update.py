@@ -811,6 +811,71 @@ class RestartNoticeTest(unittest.TestCase):
         self.assertEqual(update.after_update_notices(self.runner({}), None, installed_at=self.INSTALLED_AT), [])
 
 
+class BootVersionNoticeTest(unittest.TestCase):
+    """The heartbeat names the version a `mcp serve` started with; the start time is only the fallback."""
+
+    INSTALLED_AT = RestartNoticeTest.INSTALLED_AT
+    EARLY, LATE = "Thu Nov 13 08:10:00 2026", "Thu Nov 13 09:01:00 2026"
+    runner = RestartNoticeTest.runner
+
+    def state(self, beats):
+        """A state dir whose heartbeats are beats: {pid: (process start time, version string)}."""
+        from sampan import store
+        state = Path(tempfile.mkdtemp())
+        conn = store.connect(state, create=True)
+        for pid, (started, version) in beats.items():
+            conn.execute("INSERT INTO inboxes (session_id, nonce, agent, conversation, pid, started, version, at) VALUES "
+                         "(?, ?, 'claude', 'c', ?, ?, ?, 'x')", (str(pid), str(pid), pid, started, version))
+        conn.commit()
+        conn.close()
+        return state
+
+    def names(self, starts, versions, *, installed="0.45.0"):
+        from sampan import procs
+        state = self.state({pid: (procs.start_time(pid, self.runner(starts)), v) for pid, v in versions.items()})
+        with mock.patch("sampan.update.current_version", return_value=installed):
+            return update.running_0_16_servers(self.runner(starts), installed_at=self.INSTALLED_AT, state_dir=state)
+
+    def test_the_same_release_installed_again_is_not_old(self):
+        self.assertEqual(self.names({202: self.EARLY}, {202: "0.45.0;boot;channel;local"}), [])
+
+    def test_another_version_is_old_whatever_the_start_time(self):
+        self.assertEqual(self.names({202: self.LATE}, {202: "0.44.0;boot;channel;local"}), ["alpha-pm"])  # upgrade
+        self.assertEqual(self.names({202: self.LATE}, {202: "0.46.0;boot;channel;local"}), ["alpha-pm"])  # downgrade
+
+    def test_without_a_usable_beat_the_start_time_decides(self):
+        for versions in ({}, {202: "0.45.0;channel;local"}):  # none, or one of 0.39.3 and older (no ;boot)
+            self.assertEqual(self.names({202: self.EARLY}, versions), ["alpha-pm"])
+            self.assertEqual(self.names({202: self.LATE}, versions), [])
+        self.assertEqual(self.names({202: self.EARLY}, {202: "0.45.0;boot"}, installed="unknown"), ["alpha-pm"])
+
+    def test_a_dev_build_with_the_same_version_string_is_judged_by_the_start_time(self):
+        dev = "0.45.1.dev1+gabc1234"
+        self.assertEqual(self.names({202: self.EARLY}, {202: f"{dev};boot"}, installed=dev), ["alpha-pm"])
+
+    def test_a_beat_of_another_process_with_the_same_pid_does_not_count(self):
+        state = self.state({202: ("2000-01-01T00:00:00", "0.45.0;boot")})
+        with mock.patch("sampan.update.current_version", return_value="0.45.0"):
+            got = update.running_0_16_servers(self.runner({202: self.EARLY}), installed_at=self.INSTALLED_AT, state_dir=state)
+        self.assertEqual(got, ["alpha-pm"])
+
+    def test_a_missing_or_broken_database_falls_back(self):
+        from sampan import heartbeat
+        state = Path(tempfile.mkdtemp())
+        self.assertEqual(heartbeat.boot_versions(state), {})
+        self.assertFalse((state / "dispatches.db").exists())  # read only: nothing is created
+        (state / "dispatches.db").write_text("not a database")
+        self.assertEqual(heartbeat.boot_versions(state), {})
+
+    def test_doctor_lists_the_sessions_to_reconnect(self):
+        from sampan import doctor
+        from tests.helpers import make_env
+        cfg = make_env(Path(tempfile.mkdtemp()))
+        got = doctor._reconnect(cfg, self.runner({202: self.EARLY}), self.INSTALLED_AT)
+        self.assertEqual([(c.level, c.title) for c in got], [("warn", "要重連 sampan MCP 的 session：alpha-pm")])
+        self.assertEqual(doctor._reconnect(cfg, self.runner({202: self.LATE}), self.INSTALLED_AT), [])
+
+
 class StaleDaemonNoticeTest(unittest.TestCase):
     """After an update the restart hint for the connect service is printed only when a daemon really runs the old program."""
 

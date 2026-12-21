@@ -107,7 +107,7 @@ def run_checks(cfg, rows, tr, run, *, now, installed_at=update.installed_at, ps=
             opener = by_id.get(e.set_by.split(":", 1)[1]) if e.set_by.startswith("new_session:") else None
             rep.unconfirmed.append((by_id[i], by_id.get(e.parent), opener))
     try:
-        rep.stale = ps(run, installed_at=installed_at)
+        rep.stale = ps(run, installed_at=installed_at, state_dir=cfg.state_dir)
     except Exception as e:  # noqa: BLE001  a process table that cannot be read is "cannot tell", never "all new"
         rep.failures.append(f"讀不到行程表，無法確認有沒有舊版的 sampan 行程（{type(e).__name__}）")
     else:

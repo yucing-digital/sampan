@@ -39,6 +39,9 @@ class Row:
     role: str = ""  # 0.42: the role (a definitions name) this session was opened with; "" = none. Not written when empty
     role_sha: str = ""  # the full sha256 of the role text last put in front of it
     role_sid: str = ""  # the conversation id the role was last put into: another id (a /clear) means the role goes in again
+    # Keys of the file row this sampan does not know (a newer one wrote them), written back as they were read. An older
+    # sampan keeps such a value but neither updates nor obeys it: see "Registry versions" in ARCHITECTURE.md.
+    extra: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -99,7 +102,8 @@ def merge(old, observed, tmux_sessions, now, server, keep_silently=frozenset()):
                                 prev.id if prev is not None else ids.new_id(), prev.alias if prev is not None else "",
                                 prev.model if prev is not None else "",
                                 prev.role if prev is not None else "", prev.role_sha if prev is not None else "",
-                                prev.role_sid if prev is not None else "")
+                                prev.role_sid if prev is not None else "",
+                                dict(prev.extra) if prev is not None else {})
     for r in old:
         if r.tmux in used:
             continue
@@ -167,10 +171,7 @@ def load_rows(path, *, codex_profile=""):
         if version not in READABLE:
             help_ = NEWER_HELP if type(version) is int and version > max(READABLE) else "不會覆蓋它；請從 state/history/ 挑一份還原。"
             raise RegistryError(f"{path} 是未知的版本 {version!r}（只認得 1、2、3）。{help_}")
-        known = {f.name for f in fields(Row)}
-        if extra := sorted({k for s in data["sessions"] if isinstance(s, dict) for k in s} - known):
-            raise RegistryError(f"{path} 有這個版本不認得的欄位（{shown_keys(extra)}）：{NEWER_HELP}")
-        rows = [Row(**({"agent": "claude", "pid": None} | s)) for s in data["sessions"]]
+        rows = [_row(s) for s in data["sessions"]]
     except (OSError, ValueError, KeyError, TypeError) as e:
         raise RegistryError(f"{path} 無法解析（{e}）。不會覆蓋它；請從 state/history/ 挑一份還原。") from e
     for r in rows:
@@ -185,6 +186,31 @@ def load_rows(path, *, codex_profile=""):
         if r.pid is not None and (type(r.pid) is not int):
             raise RegistryError(f"{path}：{r.tmux} 的 pid 是 {r.pid!r}，必須是整數或 null")
     return rows
+
+
+_KNOWN = frozenset(f.name for f in fields(Row)) - {"extra"}  # a file key called "extra" is an unknown key like any other
+
+
+def _row(s):
+    """A Row from one file row (a dict; anything else raises TypeError)."""
+    s = {"agent": "claude", "pid": None} | s
+    return Row(**{k: v for k, v in s.items() if k in _KNOWN}, extra={k: v for k, v in s.items() if k not in _KNOWN})
+
+
+def _file_row(r):
+    d = asdict(r)
+    extra = d.pop("extra")
+    # an empty model or role is no key: files stay as older sampan wrote them. The known fields win over extra.
+    return {k: v for k, v in extra.items() if k not in _KNOWN} | {k: v for k, v in d.items() if k not in OPTIONAL_KEYS or v}
+
+
+def _unknown_header(path):
+    """The header keys of the file at path that this sampan does not write itself ({} when it cannot be read)."""
+    try:
+        data = json.loads(Path(path).read_text())
+        return {k: v for k, v in data.items() if k not in ("version", "machine", "saved_at", "sessions")}
+    except (OSError, ValueError, AttributeError):
+        return {}
 
 
 # Row fields that change on every save without the session itself changing; ignored when deciding on a history snapshot.
@@ -221,7 +247,8 @@ def write_rows(path, rows, now, history_dir, keep=20, *, machine=""):
             r.id = ids.new_id()
     history_dir = Path(history_dir)
     private_dir(path.parent)
-    sessions = [{k: v for k, v in asdict(r).items() if k not in OPTIONAL_KEYS or v} for r in rows]  # an empty model or role is no key: files stay as older sampan wrote them
+    sessions = [_file_row(r) for r in rows]
+    header = _unknown_header(path)
     if path.exists() and not _only_volatile_changes(path, sessions):
         private_dir(history_dir)
         snap = history_dir / f"registry-{now_stamp()}.json"
@@ -241,7 +268,7 @@ def write_rows(path, rows, now, history_dir, keep=20, *, machine=""):
             old.unlink()
         for kept in snaps[-keep:]:
             private_file(kept)  # snapshots an older version left readable by others
-    body = {"version": VERSION, "machine": machine, "saved_at": now, "sessions": sessions}
+    body = header | {"version": VERSION, "machine": machine, "saved_at": now, "sessions": sessions}
     atomic_write(path, json.dumps(body, ensure_ascii=False, indent=2) + "\n", mode=PRIVATE_FILE)
 
 

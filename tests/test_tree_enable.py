@@ -25,7 +25,7 @@ def setUpModule():
     as_macos()
 
 
-def no_procs(run, installed_at=None):
+def no_procs(run, **_):
     return []
 
 
@@ -214,16 +214,16 @@ class RefusedTest(Base):
     def test_a_stale_process_names_where_and_what_to_restart(self):
         procs = [{"pid": 11, "command": "mcp serve", "where": "alpha-a"}, {"pid": 12, "command": "ui", "where": ""},
                  {"pid": 13, "command": "mcp serve", "where": "codex"}]
-        self.assertEqual(self.enable(ps=lambda run, installed_at=None: procs), 2)
+        self.assertEqual(self.enable(ps=lambda run, **_: procs), 2)
         self.assertIn("alpha-a", self.text())
         self.assertIn("不在 tmux（pid 12）", self.text())
         self.assertIn("重開 Codex daemon", self.text())
 
     def test_an_unknown_install_time_or_unreadable_process_table_refuses(self):
-        self.assertEqual(self.enable(ps=lambda run, installed_at=None: None), 2)
+        self.assertEqual(self.enable(ps=lambda run, **_: None), 2)
         self.assertIn("安裝時間", self.text())
 
-        def boom(run, installed_at=None):
+        def boom(run, **_):
             raise OSError("ps")
         self.assertEqual(self.enable(ps=boom), 2)
         self.assertIn("讀不到行程表", self.text())

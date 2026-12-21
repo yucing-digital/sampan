@@ -886,6 +886,16 @@ def mcp_serve_states(run, names, start_of):
     return out
 
 
+def _reconnect(cfg, run, installed_at):
+    """The sessions whose `sampan mcp serve` runs another version than the installed one (update.old_process). Nothing to
+    say when there are none."""
+    names = update_mod.running_0_16_servers(run, installed_at=installed_at, state_dir=cfg.state_dir)
+    if not names:
+        return []
+    return [Check("warn", "要重連 sampan MCP 的 session：" + "、".join(names),
+                  "它們的 sampan mcp serve 不是現在安裝的版本：在該 session 輸入 /mcp、選 sampan、Reconnect（Codex 未測），或重開它")]
+
+
 def _dispatch_store(cfg, run, rows_fn, start_of):
     """The state dir must not be on a Windows drive (/mnt under WSL); the dispatch database must be readable; and the
     registered, running Claude sessions that have no live `sampan mcp serve` under their pane are listed (0.39.5: looked up
@@ -1412,7 +1422,7 @@ def _ctx_alerts(cfg, now):
 
 def run_checks(cfg, run, *, now, uid, sampan_path=None, proc_root=PROC_ROOT, which=shutil.which, env=None,
                current=None, latest_fn=None, probe_run=None, platform=sys.platform, daemon_fn=None, rows_fn=status_rows, alive=os.kill,
-               start_of=procs.start_time, offline=False):
+               start_of=procs.start_time, offline=False, installed_at=update_mod.installed_at):
     """latest_fn by default uses the run passed in to look up the latest version (honouring the cache); cmd_doctor passes a version with a timeout.
     offline (the web page): no network and no cache write; the latest version is only what the cache says, and the update
     source is not probed."""
@@ -1445,6 +1455,7 @@ def run_checks(cfg, run, *, now, uid, sampan_path=None, proc_root=PROC_ROOT, whi
             + _services(cfg)
             + _ctx_alerts(cfg, now)
             + _dispatch_store(cfg, run, rows_fn, start_of)
+            + _reconnect(cfg, run, installed_at)
             + _transcript_retention(cfg)
             + _hub(cfg, run, now, platform, sampan_path)
             + (_launchd(cfg, run, sampan_path) + _save_log(cfg, now) if platform == "darwin" else

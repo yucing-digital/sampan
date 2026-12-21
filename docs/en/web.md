@@ -42,10 +42,11 @@ server refuses, not only the page). "Another owner" is decided by the session's 
 
 ### Old sampan processes
 
-A running `sampan mcp serve` that started before the installed package was written runs the version before the last update
-(it is shown as "started before the upgrade": type `/mcp` in that session, pick sampan, Reconnect). A session with no
+A running `sampan mcp serve` of another version than the installed one (from 0.45 by the start version in its heartbeat;
+without such a heartbeat, one that started before the installed package was written) is shown as differing from the installed
+version: type `/mcp` in that session, pick sampan, Reconnect. A session with no
 `sampan mcp serve` under its pane is "no sampan process"; when `ps` or tmux cannot be read, or the install time is unknown,
-it is "cannot tell". When a session has several `sampan mcp serve` processes, the latest start counts (a stale one next to a newer one does not make it stale). This is read from the process table, not from the heartbeats, so it is the same with or without them.
+it is "cannot tell". When a session has several `sampan mcp serve` processes, the latest start counts (a stale one next to a newer one does not make it stale). The processes are found in the process table; the heartbeat only says which version one started with.
 An old `sampan send` or sampan screen in the same pane does not make the session old.
 
 ## What it reads, and what it never writes

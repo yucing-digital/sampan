@@ -2,8 +2,10 @@
 the target can take its inbox through MCP (the `inboxes` table in dispatches.db). Writers hold dispatches.lock."""
 import os
 import sqlite3
+from pathlib import Path
+from urllib.parse import quote
 
-from . import procs
+from . import procs, store
 from .clock import parse_iso
 
 HEARTBEAT_S = 120  # 0.41: only the writer's cleanup of other instances' rows uses it; a reader no longer asks how old a beat is
@@ -28,6 +30,25 @@ def started_version(v):
     if BOOT_MARK.lstrip(";") not in parts[1:] or parts[0] in ("", "unknown"):
         return None  # "unknown" is no version: a process that did not know its own version says nothing
     return parts[0]
+
+
+def boot_versions(state_dir):
+    """{(pid, process start time): the version that process STARTED with}, from the heartbeats in state_dir (only those
+    with BOOT_MARK). Read only, and {} when the database is not there or cannot be read."""
+    if state_dir is None:
+        return {}
+    path = Path(state_dir) / store.DB_FILE
+    if not path.exists():
+        return {}
+    try:
+        conn = sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True, timeout=5.0)
+        try:
+            rows = conn.execute("SELECT pid, started, version FROM inboxes").fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return {}
+    return {(pid, started): v for pid, started, raw in rows if started and (v := started_version(raw))}
 
 
 def version_string(started, installed):

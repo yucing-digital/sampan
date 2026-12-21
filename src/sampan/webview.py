@@ -18,7 +18,7 @@ import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import ctxguard, ctxstore, dispatch, doctor, folders, limits, procs, resources, tree, wakeswitch
+from . import ctxguard, ctxstore, dispatch, doctor, folders, heartbeat, limits, procs, resources, tree, wakeswitch
 from . import update as update_mod
 from .clock import parse_iso
 from .lights import light, load_seen, replied_at
@@ -190,8 +190,8 @@ class Reader:
 
     def _mcp_states(self, rows):
         """{session: (state, started)} for the running Claude sessions (plan §5), read from the process table: of the
-        `sampan mcp serve` processes under the session's pane the latest start counts. "stale" when that one started before
-        the installed package was written, "current" when it did not, "none" when there is no such process, "unknown" when
+        `sampan mcp serve` processes under the session's pane the latest start counts. "stale" when that one runs
+        another version than the installed one (update.old_process), "current" when it does not, "none" when there is no such process, "unknown" when
         the install time, ps or tmux cannot be read, or a start time or a command line cannot. An old `sampan send` or
         screen in the pane is not a `mcp serve` and counts for nothing."""
         names = [r.name for r in rows if r.state == State.RUNNING and r.agent == "claude" and r.id]
@@ -202,6 +202,7 @@ class Reader:
         if at is None or not table or panes is None:
             return {n: ("unknown", None) for n in names}
         cutoff = datetime.fromtimestamp(int(at))
+        beats, installed = heartbeat.boot_versions(self.cfg.state_dir), update_mod.current_version()
         servers, unsure = [], []
         for p in table.values():
             if p.zombie:
@@ -215,11 +216,12 @@ class Reader:
             roots = [pane.pane_pid for pane in panes if pane.session == n]
             mine = [p for p in servers if any(procs.is_descendant(table, p.pid, r) for r in roots)]
             doubt = [p for p in unsure if any(procs.is_descendant(table, p.pid, r) for r in roots)]
-            starts = [procs.start_time(p.pid, self.run) for p in mine]
-            started = [t for t in starts if t is not None]
+            starts = [(p.pid, procs.start_time(p.pid, self.run)) for p in mine]
+            started = [(pid, t) for pid, t in starts if t is not None]
             if started and len(started) == len(starts):
-                latest = max(started, key=datetime.fromisoformat)
-                out[n] = ("stale" if datetime.fromisoformat(latest) < cutoff else "current", latest)
+                pid, latest = max(started, key=lambda s: datetime.fromisoformat(s[1]))
+                old = update_mod.old_process(pid, latest, cutoff=cutoff, installed=installed, beats=beats)
+                out[n] = ("stale" if old else "current", latest)
             elif mine or doubt:
                 out[n] = ("unknown", None)
             else:
@@ -381,7 +383,7 @@ class Reader:
         now = self.now_fn()
         refused = []
         run = read_only_run(self.raw_run, soft=refused)
-        checks = doctor.run_checks(self.cfg, run, now=now, uid=_uid(), offline=True)
+        checks = doctor.run_checks(self.cfg, run, now=now, uid=_uid(), offline=True, installed_at=self.installed_at)
         if refused:
             checks.append(doctor.Check("info", f"離線讀取時有 {len(refused)} 個檢查沒做（指令不在唯讀清單）", "；".join(sorted(set(refused)))))
         return {"checks": doctor.as_json(checks), "at": _iso(now)}

@@ -304,24 +304,45 @@ class StorageTest(unittest.TestCase):
         with self.assertRaises(RegistryError):
             load_rows(self.path)
 
-    def test_a_field_this_version_does_not_know_points_at_a_newer_sampan_not_at_history(self):
+    def test_a_newer_version_points_at_a_newer_sampan_not_at_history(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        for doc in ({"version": 3, "sessions": [{"tmux": "a", "agent": "claude", "profile": "p", "session_id": A, "cwd": "/c", "later": 1}]},
-                    {"version": 4, "sessions": []}):
-            self.path.write_text(json.dumps(doc))
-            with self.assertRaises(RegistryError) as cm:
-                load_rows(self.path)
-            text = str(cm.exception)
-            for needle in ("較新版", "Reconnect", "不要從 history 還原"):
-                self.assertIn(needle, text)
-            self.assertNotIn("挑一份還原", text)
-        self.assertIn("later", str(self._load_error({"version": 3, "sessions": [{"later": 1}]})))
+        text = str(self._load_error({"version": 4, "sessions": []}))
+        for needle in ("較新版", "Reconnect", "不要從 history 還原"):
+            self.assertIn(needle, text)
+        self.assertNotIn("挑一份還原", text)
 
-    def test_an_unknown_field_name_is_shown_escaped(self):
+    def test_unknown_row_and_header_keys_are_kept_through_load_and_write(self):
+        row = {"tmux": "a", "agent": "claude", "profile": "p", "session_id": A, "cwd": "/c",
+               "later": {"n": [1, None]}, "extra": "a file key of that name", "empty": ""}
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        text = str(self._load_error({"version": 3, "sessions": [{"\x1b[2J" + "k" * 500: 1}]}))
-        self.assertNotIn("\x1b", text)
-        self.assertLess(len(text), 600)
+        self.path.write_text(json.dumps({"version": 3, "sessions": [row], "later_header": 7}))
+        rows = load_rows(self.path)
+        self.assertEqual(rows[0].extra, {"later": {"n": [1, None]}, "extra": "a file key of that name", "empty": ""})
+        write_rows(self.path, rows, NOW, self.path.parent / "history")
+        data = json.loads(self.path.read_text())
+        self.assertEqual(data["later_header"], 7)
+        self.assertEqual({k: data["sessions"][0][k] for k in row}, row)
+        self.assertEqual(load_rows(self.path), rows)
+
+    def test_a_row_without_unknown_keys_gets_no_extra_key(self):
+        write_rows(self.path, [Row("a", "claude", "p", A, "/c")], NOW, self.path.parent / "history")
+        self.assertNotIn("extra", json.loads(self.path.read_text())["sessions"][0])
+
+    def test_a_known_field_wins_over_the_same_name_in_extra(self):
+        write_rows(self.path, [Row("a", "claude", "p", A, "/c", extra={"tmux": "other", "model": "x"})], NOW, self.path.parent / "history")
+        row = json.loads(self.path.read_text())["sessions"][0]
+        self.assertEqual(row["tmux"], "a")
+        self.assertNotIn("model", row)  # empty: left out, not brought back from extra
+
+    def test_merge_carries_unknown_keys_through_a_change_and_a_rename(self):
+        old = [Row("x", "claude", "alice", A, "/c", id="id-x", extra={"later": 1})]
+        changed = merge(old, [Observed("x", "claude", "alice", B, "/c", 1)], {"x"}, NOW, SRV).rows[0]
+        renamed = merge(old, [Observed("y", "claude", "alice", A, "/c", 1)], {"y"}, NOW, SRV).rows[0]
+        self.assertEqual((changed.extra, renamed.extra), ({"later": 1}, {"later": 1}))
+
+    def test_a_row_that_is_not_an_object_is_refused(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._load_error({"version": 3, "sessions": [["x"]]})
 
     def _load_error(self, doc):
         self.path.write_text(json.dumps(doc))

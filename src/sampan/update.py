@@ -13,8 +13,8 @@ to ask for credentials. All child processes go through injectable run/stream, so
 U in the ui and sampan update re-check now (force, skipping the cache); with force, do_update returns True when the reinstall exits 0 even if the version did not change.
 The scheduled sampan save does not check.
 
-After `sampan update` (and U in the ui): after_update_notices names the sessions whose `sampan mcp serve` started
-before this install (they still run the old code until restarted) and says when Codex's sampan tables need
+After `sampan update` (and U in the ui): after_update_notices names the sessions whose `sampan mcp serve` is of another
+version (old_process: they run other code until restarted) and says when Codex's sampan tables need
 `sampan mcp install`. An update from 0.16 ran 0.16's code, which knows nothing of this, so the 0.17 migration leaves
 NOTICE_MARKER in the state dir and the next command that may print shows the notices once (show_pending_notices).
 """
@@ -32,7 +32,7 @@ from importlib.metadata import version as metadata_version
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import paths, procs
+from . import heartbeat, paths, procs
 from .fsutil import PRIVATE_FILE, atomic_write, private_dir
 from .tmux import Tmux
 
@@ -433,10 +433,26 @@ def installed_at():
         return None
 
 
-def running_0_16_servers(run, *, installed_at=installed_at):
-    """The tmux sessions (names, in pane order, each once) running a `sampan mcp serve` that started before the
-    installed package was written, i.e. the version before this update. installed_at: a timestamp, or a function
-    giving one. A server outside tmux, one whose start time ps cannot give, or tmux unreadable: not listed."""
+def old_process(pid, started, *, cutoff, installed, beats):
+    """Whether the sampan process pid, started at `started` (procs.start_time), runs other code than what is installed now.
+    beats (heartbeat.boot_versions) names the version a `mcp serve` started with: another one than `installed` (an upgrade or
+    a downgrade) is old, the same release is not, even when it was installed again after the process started. Without that
+    (no heartbeat, a version that cannot be read, a dev build whose string does not move) it is old when it started before
+    `cutoff`, the install time."""
+    booted = beats.get((pid, started))
+    if booted and installed and installed != "unknown":
+        if booted != installed:
+            return True
+        if clean_release(booted):
+            return False
+    return datetime.fromisoformat(started) < cutoff
+
+
+def running_0_16_servers(run, *, installed_at=installed_at, state_dir=None):
+    """The tmux sessions (names, in pane order, each once) running a `sampan mcp serve` of another version than the
+    installed one (old_process), i.e. the ones to reconnect. installed_at: a timestamp, or a function
+    giving one. state_dir: where the heartbeats are; None judges by the start time only. A server outside tmux, one whose
+    start time ps cannot give, or tmux unreadable: not listed."""
     at = installed_at() if callable(installed_at) else installed_at
     if at is None:
         return []
@@ -446,13 +462,14 @@ def running_0_16_servers(run, *, installed_at=installed_at):
     if not servers:
         return []
     panes = Tmux(run).panes() or []
+    beats, installed = heartbeat.boot_versions(state_dir), current_version()
     names = []
     for pane in panes:
         for p in servers:
             if not procs.is_descendant(table, p.pid, pane.pane_pid):
                 continue
             started = procs.start_time(p.pid, run)
-            if started is not None and datetime.fromisoformat(started) < cutoff and pane.session not in names:
+            if started is not None and pane.session not in names and old_process(p.pid, started, cutoff=cutoff, installed=installed, beats=beats):
                 names.append(pane.session)
     return names
 
@@ -481,9 +498,9 @@ def sampan_command(args):
     return None
 
 
-def stale_sampan_processes(run, *, installed_at=installed_at, me=None):
-    """The sampan processes that started before the installed package was written (so they run the version before the
-    last update), as dicts {pid, command, where}: where is the tmux session it runs in, "codex" for one under a Codex
+def stale_sampan_processes(run, *, installed_at=installed_at, me=None, state_dir=None):
+    """The sampan processes that run other code than the installed one (old_process: by the heartbeat in state_dir when
+    there is one, else started before the installed package was written), as dicts {pid, command, where}: where is the tmux session it runs in, "codex" for one under a Codex
     app-server, "" for one outside both. A process whose start time ps cannot give counts as old (never guess it is new).
     The process asking (me, default this one) and its ancestors are left out. installed_at unknown → None: the question
     cannot be answered, and the caller must not treat that as "none"."""
@@ -497,6 +514,7 @@ def stale_sampan_processes(run, *, installed_at=installed_at, me=None):
         skip.add(cur.pid)
         cur = table.get(cur.ppid)
     found = []
+    beats, installed = heartbeat.boot_versions(state_dir), current_version()
     for p in table.values():
         if p.zombie or p.pid in skip:
             continue
@@ -504,7 +522,7 @@ def stale_sampan_processes(run, *, installed_at=installed_at, me=None):
         if words is None:
             continue
         started = procs.start_time(p.pid, run)
-        if started is not None and datetime.fromisoformat(started) >= cutoff:
+        if started is not None and not old_process(p.pid, started, cutoff=cutoff, installed=installed, beats=beats):
             continue
         found.append((p, " ".join(words[:2]) or "（畫面）"))
     if not found:
@@ -567,7 +585,7 @@ def stale_daemon_notice(run, cfg, *, now=None, written_at=None):
 def after_update_notices(run, cfg=None, *, installed_at=installed_at, now=None, written_at=None):
     """Lines to print after a successful `sampan update`: the sessions to restart, the connect service when it still runs
     the old program, then (with a config whose Codex is enabled) a hint when Codex's sampan tables are out of date."""
-    lines = restart_notice(running_0_16_servers(run, installed_at=installed_at))
+    lines = restart_notice(running_0_16_servers(run, installed_at=installed_at, state_dir=cfg.state_dir if cfg is not None else None))
     if cfg is not None and (line := stale_daemon_notice(run, cfg, now=now, written_at=written_at)):
         lines.append(line)
     if cfg is not None and cfg.codex.enabled and _codex_stale(cfg):

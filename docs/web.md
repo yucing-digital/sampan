@@ -38,9 +38,9 @@ session 的 owner（`tree.json`、`[tree] owner`、`[limits.owners]`）對 `--as
 
 ### 舊的 sampan 行程
 
-某個 `sampan mcp serve` 是在目前安裝的套件寫入之前啟動的，就是升版前的版本（顯示「升版前啟動」：在那個 session 輸入 `/mcp`、
-選 sampan、Reconnect）。pane 底下沒有 `sampan mcp serve` 是「沒有 sampan 行程」；`ps`／tmux 讀不到或安裝時間不明是「無法判斷」。
-同一個 session 有好幾個 `sampan mcp serve` 時，以啟動最晚的為準（舊的旁邊有新的，不算舊）。這些都從行程表讀，不看心跳，所以有沒有心跳都一樣。同一個 pane 裡舊的 `sampan send` 或 sampan 畫面不會讓 session 被標成舊。
+某個 `sampan mcp serve` 的版本跟現在安裝的不同（0.45 起看心跳記的啟動版本；沒有這種心跳的，看它是不是在目前安裝的套件寫入之前啟動），
+就顯示「跟安裝的版本不同」：在那個 session 輸入 `/mcp`、選 sampan、Reconnect。pane 底下沒有 `sampan mcp serve` 是「沒有 sampan 行程」；`ps`／tmux 讀不到或安裝時間不明是「無法判斷」。
+同一個 session 有好幾個 `sampan mcp serve` 時，以啟動最晚的為準（舊的旁邊有新的，不算舊）。行程從行程表找，心跳只用來知道它啟動時的版本。同一個 pane 裡舊的 `sampan send` 或 sampan 畫面不會讓 session 被標成舊。
 
 ## 讀什麼、不寫什麼
 
