@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import actionlog, folder_cmd, folders, ids, limits, steps, treemarks
+from . import actionlog, folder_cmd, folders, ids, limits, roles, steps, treemarks
 from .claude_state import move_transcript, transcript_carry, transcript_problem
 from .clock import now_iso
 from .codex_state import _is_codex, codex_pid_in_pane, find_rollout
@@ -301,8 +301,11 @@ def cmd_new(cfg, run, out, name, target, cwd, *, folder=None, **kw):
 
 def _cmd_new(cfg, run, out, name, target, cwd, *, dry_run=False, sleep=time.sleep, timeout=15, uuid4=uuid.uuid4,
              on_prompt=None, wait=True, message=None, caller=None, notify=None, trust=False, model=None,
-             over_limit=False, ask_limit=None):
+             over_limit=False, ask_limit=None, role=None):
     """target: claude:<profile>, <profile> (taken as claude) or codex.
+
+    role: `name` or `name@sha8` of an approved role (roles.py, 0.42). The first message gets the one-line role guide in
+    front (alone when there is no message), and the row records the role. Refused when it is not approved.
 
     model: start the agent with `--model <model>` (Codex: `-m`) and record it on the row.
 
@@ -320,6 +323,15 @@ def _cmd_new(cfg, run, out, name, target, cwd, *, dry_run=False, sleep=time.slee
     if message is not None and not message.strip():
         out("❌ 訊息是空的")
         return 2
+    role_name = role_sha = ""
+    if role is not None:
+        try:
+            role_name, sha8 = roles.ref_parts(role)
+            role_sha, role_file = roles.approved_role(cfg, role_name, sha8)
+        except roles.RoleError as e:
+            out(f"❌ {e}")
+            return 2
+        message = roles.guide_line(role_file, role_sha) + ("\n\n" + message if message is not None else "")
     checked = check_new(cfg, run, name, target, cwd)
     if isinstance(checked, str):
         out(f"❌ {checked}")
@@ -367,7 +379,7 @@ def _cmd_new(cfg, run, out, name, target, cwd, *, dry_run=False, sleep=time.slee
         return 1
     if agent == "claude":
         row = Row(name, "claude", profile, session_id, cwd, "active", now_iso(), tmux.server_id() or "", None, ids.new_id(),
-                  model=model or "")
+                  model=model or "", role=role_name, role_sha=role_sha, role_sid=session_id if role_name else "")
         if not _register(cfg, out, row):
             abort("session 沒登記成功，開場訊息沒送")
             return 2
@@ -408,7 +420,7 @@ def _cmd_new(cfg, run, out, name, target, cwd, *, dry_run=False, sleep=time.slee
             return 0
         if agent == "codex" and la is not None and la.agent == "codex" and la.session_id:
             row = Row(name, "codex", cfg.codex.profile, la.session_id, cwd, "active", now_iso(), tmux.server_id() or "", la.pid, ids.new_id(),
-                      model=model or "")
+                      model=model or "", role=role_name, role_sha=role_sha)  # role_sid stays empty: the first send after it adds one guide line, which is harmless
             if not _register(cfg, out, row):
                 return 2
             tmux.set_session_id(name, row.id)

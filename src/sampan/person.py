@@ -26,7 +26,7 @@ COMMAND_TABLE = {
     "stop": PERSON, "retire": PERSON, "restore": PERSON, "restart": PERSON, "switch": PERSON, "move": PERSON,
     "forget": PERSON, "rename": PERSON, "activate": PERSON,
     "send": FLAGS, "send-batch": FLAGS,
-    "dispatches": ACTIONS, "profile": ACTIONS, "wake": ACTIONS, "ctx": ACTIONS,
+    "dispatches": ACTIONS, "profile": ACTIONS, "wake": ACTIONS, "ctx": ACTIONS, "definitions": ACTIONS,
     # each has its own guard, or moves no session
     "ui": ALLOWED,  # the plain loop checks inside (ui.actions); the curses screen has a terminal
     "claude": ALLOWED, "codex": ALLOWED, "new": ALLOWED, "adopt": ALLOWED, "alias": ALLOWED, "model": ALLOWED,
@@ -49,6 +49,9 @@ ACTION_TABLE = {
     # 0.38: switching wakes a stopped session for anyone in its channels (and lets sampan stop it when idle); listing is for anyone
     ("wake", "on"): PERSON, ("wake", "off"): PERSON, ("wake", "list"): ALLOWED, ("wake", None): ALLOWED,
     # 0.39: the context limit and label change what a send checks; show only reads
+    # 0.42: approving a role decides what new sessions are told to read; list and show only read
+    ("definitions", "approve"): PERSON, ("definitions", "list"): ALLOWED, ("definitions", "show"): ALLOWED,
+    ("definitions", None): ALLOWED,
     ("ctx", "role"): PERSON, ("ctx", "limit"): PERSON, ("ctx", "show"): ALLOWED, ("ctx", None): ALLOWED,
 }
 
@@ -59,7 +62,7 @@ GUARDED_BY_CONFIRM = frozenset({"send", "send-batch", ("dispatches", "resend")})
 def label(cmd, args):
     """The command as the person would type it (for the refusal text)."""
     action = getattr(args, "action", None)
-    if cmd in ("dispatches", "profile", "wake", "token", "ctx") and action:
+    if cmd in ("dispatches", "profile", "wake", "token", "ctx", "definitions") and action:
         return f"sampan {cmd} {action}"
     if cmd == "update" and getattr(args, "set_repo", None) is not None:
         return "sampan update --set-repo"

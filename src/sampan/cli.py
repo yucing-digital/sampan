@@ -40,6 +40,7 @@ def build_parser():
     nw.add_argument("--over-limit", action="store_true", help=OVER_LIMIT_HELP)
     nw.add_argument("--folder", help="放進這個資料夾（沒有就建；用 / 分層）；開成功才記")
     nw.add_argument("--message", help="開場訊息，當作 agent 啟動時的第一個 prompt（會建一筆派工）；- 從 stdin 讀")
+    nw.add_argument("--role", help="核准過的角色（sampan definitions approve）：開場訊息前面加一行指向角色檔的引導，之後 /clear 再送訊息時會補回。可寫 名稱 或 名稱@sha8")
     nw.add_argument("--model", help="這個 session 用的模型（Claude 的 --model、Codex 的 -m，例如 opus[1m]、sonnet、gpt-6.3-astra）；記在登記表，之後每次啟動都帶；只影響這個 session")
     rs = sub.add_parser("restore", help="挑選並逐一接回登記表裡的原對話（不開新對話、不送訊息）")
     rs.add_argument("names", nargs="*", help="只看這些 session（有終端機時會先確認）")
@@ -254,6 +255,11 @@ def build_parser():
     cx.add_argument("action", choices=["role", "limit", "show"])
     cx.add_argument("args", nargs="*", help=argparse.SUPPRESS)
     cx.add_argument("--clear", action="store_true", help="清掉這個 session 的標籤或門檻")
+    df = sub.add_parser("definitions", usage="sampan definitions list | show <名稱> | approve <名稱> --sha <完整 sha>",
+                        help="角色定義（0.42）：list 看有哪些、show 看全文與 sha、approve 核准一版（只有你自己在一般終端機能核准）")
+    df.add_argument("action", choices=["list", "show", "approve"])
+    df.add_argument("args", nargs="*", help=argparse.SUPPRESS)
+    df.add_argument("--sha", help="approve 用：你看過的那一版的完整 sha256（show 會印）")
     mc = sub.add_parser("mcp", help="MCP server：讓 agent 用工具傳訊息給其他 session").add_subparsers(dest="action", required=True)
     mc.add_parser("serve", help="stdio MCP server（由 Claude Code／Codex 啟動，不是給人直接跑的）")
     for verb, help_ in (("install", "把 sampan MCP 裝進各啟用的 Claude profile 與 Codex"), ("uninstall", "從各 profile 與 Codex 移除 sampan MCP")):
@@ -1094,7 +1100,7 @@ def _dispatch(cfg, args):
         # were). Dispatches (0.17) stop only the commands that use them: save, status, ui… go on after a revert.
         from . import migrate
         serve = cmd == "mcp" and args.action == "serve"
-        touches = serve or cmd in ("send", "send-batch", "dispatches", "tree-op") or (cmd == "new" and args.message is not None)
+        touches = serve or cmd in ("send", "send-batch", "dispatches", "tree-op") or (cmd == "new" and (args.message is not None or args.role is not None))
         rc = migrate.ensure(cfg, _err if serve else out, touches_dispatches=touches)
         if rc:
             return rc
@@ -1232,6 +1238,9 @@ def _dispatch(cfg, args):
     if cmd == "ctx":
         from .ctxcmd import cmd_ctx
         return cmd_ctx(cfg, run, out, args.action, list(args.args), clear=args.clear)
+    if cmd == "definitions":
+        from .definitionscmd import cmd_definitions
+        return cmd_definitions(cfg, out, args.action, list(args.args), sha=args.sha)
     if cmd == "wake":
         from .wakecmd import cmd_wake
         return cmd_wake(cfg, run, out, args.action, list(args.names))
@@ -1348,13 +1357,16 @@ def _dispatch(cfg, args):
             extra = {}
             if args.folder is not None:
                 extra["folder"] = args.folder
-            if args.message is not None:
+            if args.message is not None or args.role is not None:  # a role is a message too: the guide line goes out as the first one
                 from .send import command_caller
                 caller = command_caller(cfg, run, os.getpid())
                 if _agent_refused(cfg, caller, out):
                     return 2
-                extra["message"] = sys.stdin.read() if args.message == "-" else args.message
+                if args.message is not None:
+                    extra["message"] = sys.stdin.read() if args.message == "-" else args.message
                 extra.update(caller=caller, notify=False)
+            if args.role is not None:
+                extra["role"] = args.role
             if args.model is not None:
                 extra["model"] = args.model
             over = _over_limit(cfg, run, args, out)

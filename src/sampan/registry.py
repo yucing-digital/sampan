@@ -14,6 +14,7 @@ from .procs import is_uuid
 STATES = ("active", "retired")
 AGENTS = ("claude", "codex")
 VERSION = 3
+OPTIONAL_KEYS = ("model", "role", "role_sha", "role_sid")  # a row field that is left out of the file while empty
 READABLE = (1, 2, 3)
 
 
@@ -35,6 +36,9 @@ class Row:
     id: str = ""  # stable sampan id (uuid4), kept across saves and renames; "" until write_rows fills it
     alias: str = ""  # free-form name people recognise; "" = unset (the session name stands in)
     model: str = ""  # model this session is started with (Claude `--model`, Codex `-m`); "" = unset: the profile's (or ~/.codex/config.toml's) own default. Not written to the file when empty
+    role: str = ""  # 0.42: the role (a definitions name) this session was opened with; "" = none. Not written when empty
+    role_sha: str = ""  # the full sha256 of the role text last put in front of it
+    role_sid: str = ""  # the conversation id the role was last put into: another id (a /clear) means the role goes in again
 
 
 @dataclass(frozen=True)
@@ -93,7 +97,9 @@ def merge(old, observed, tmux_sessions, now, server, keep_silently=frozenset()):
         state = prev.state if prev is not None else "active"
         new_rows[ob.tmux] = Row(ob.tmux, ob.agent, ob.profile, ob.session_id, ob.cwd, state, now, server, ob.pid,
                                 prev.id if prev is not None else ids.new_id(), prev.alias if prev is not None else "",
-                                prev.model if prev is not None else "")
+                                prev.model if prev is not None else "",
+                                prev.role if prev is not None else "", prev.role_sha if prev is not None else "",
+                                prev.role_sid if prev is not None else "")
     for r in old:
         if r.tmux in used:
             continue
@@ -202,7 +208,7 @@ def write_rows(path, rows, now, history_dir, keep=20, *, machine=""):
             r.id = ids.new_id()
     history_dir = Path(history_dir)
     private_dir(path.parent)
-    sessions = [{k: v for k, v in asdict(r).items() if k != "model" or v} for r in rows]  # an empty model is no key: files stay as older sampan wrote them
+    sessions = [{k: v for k, v in asdict(r).items() if k not in OPTIONAL_KEYS or v} for r in rows]  # an empty model or role is no key: files stay as older sampan wrote them
     if path.exists() and not _only_volatile_changes(path, sessions):
         private_dir(history_dir)
         snap = history_dir / f"registry-{now_stamp()}.json"

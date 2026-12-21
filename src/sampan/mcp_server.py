@@ -33,6 +33,7 @@ from . import (
     machine,
     remote,
     resources,
+    roles,
     send,
     send_restore,
     session_run,
@@ -173,7 +174,9 @@ TOOLS = [
          "message": _str("開場訊息"),
          "folder": _str("選填：放進哪個 sampan 資料夾（例如 客戶/甲），沒有就建立"),
          "model": _str("選填：這個 session 用的模型（Claude 的 --model、Codex 的 -m，例如 opus[1m]、sonnet、gpt-6.3-astra）；記在登記表、之後每次啟動都帶，"
-                       "只影響這個 session，不改 profile 或 ~/.codex/config.toml；核准畫面看得到")},
+                       "只影響這個 session，不改 profile 或 ~/.codex/config.toml；核准畫面看得到"),
+         "role": _str("選填：核准過的角色，寫成 名稱@sha8（例如 reviewer@1a2b3c4d；sha8 是人 approve 時看到的版本，不符就拒絕）。"
+                      "開場訊息前面會加一行指向角色檔的引導，之後這個 session /clear 再收到訊息時會補回；核准畫面看得到")},
          "required": ["summary", "name", "target", "cwd", "message"]}},
     {"name": "folder_move",
      "description": "把 session 搬進 sampan 畫面上的資料夾（沒有就建立；folder 給 \"/\" 是搬回最上層）。"
@@ -1019,6 +1022,18 @@ class Server:
             model = model.strip()
             if problem := session_run.model_problem(model):
                 raise ToolError(problem)
+        role = args.get("role")
+        if role is not None:
+            if not isinstance(role, str):
+                raise ToolError("參數 role 要是字串")
+            role = role.strip()
+            try:
+                name_part, sha8 = roles.ref_parts(role)
+                if sha8 is None:
+                    raise roles.RoleError("role 要寫成 名稱@sha8（sha8 是核准畫面上的版本），免得核准的人看的和實際用的不同版")
+                roles.approved_role(self.cfg, name_part, sha8)
+            except roles.RoleError as e:
+                raise ToolError(str(e)) from None
         checked = session_run.check_new(self.cfg, self.run, name, target, cwd, limit=True)
         if isinstance(checked, str):
             raise ToolError(checked)
@@ -1040,7 +1055,7 @@ class Server:
         # with confirm, Claude Code showed the user this cwd in the tool's permission prompt: its own trust prompt is
         # answered. Not for Codex: whether its approval shows the whole arguments is not verified
         rc = session_run.cmd_new(self.cfg, self.run, lines.append, name, target, cwd, message=message,
-                                 caller=caller, sleep=self.sleep, folder=folder, on_prompt=stop, model=model,
+                                 caller=caller, sleep=self.sleep, folder=folder, on_prompt=stop, model=model, role=role,
                                  trust=self.cfg.mcp_confirm and self.client_name == CLAUDE_CODE)  # checks everything again before creating
         said = "\n".join(str(x).removeprefix("❌ ") for x in lines).strip()
         unrecorded = self._record_parent(name, known)  # before any ToolError below: the session exists whatever the answer is

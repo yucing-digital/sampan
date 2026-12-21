@@ -868,6 +868,38 @@ class NewSessionToolTest(Base):
             self.assertTrue(c.response(rid)["result"]["isError"], rid)
             self.assertIn(text, tool_text(c.response(rid)))
 
+    def test_new_session_role_needs_name_at_sha8_of_an_approved_role(self):
+        import dataclasses as dc
+        import hashlib
+        from sampan import config, roles
+        src = Path(self._tmp.name) / "src"
+        src.mkdir()
+        (src / "reviewer.md").write_text("你是 reviewer\n")
+        self.cfg = dc.replace(self.cfg, definitions=config.DefinitionsCfg(src))
+        sha = hashlib.sha256("你是 reviewer\n".encode()).hexdigest()
+        schema = {t["name"]: t for t in mcp_server.tools_list(True)}["new_session"]["inputSchema"]
+        self.assertEqual(schema["properties"]["role"]["type"], "string")
+        self.assertNotIn("role", schema["required"])
+        seen = []
+
+        def fake_new(cfg, run, out, name, target, cwd, *, message=None, caller=None, **kw):
+            seen.append(kw.get("role"))
+            send.submit_new(cfg, caller, name, "claude", "work", message, notify=True, now=NOW)
+            return 0
+        with mock.patch.object(mcp_server.session_run, "cmd_new", fake_new):
+            c = self.serve(Client([init(1), call(2, "new_session", self.args(role="reviewer@" + sha[:8]))]), confirm=False, run=new_runner())
+            self.assertIn("還沒核准", tool_text(c.response(2)))
+            roles.approve(self.cfg, roles.read_source(self.cfg, "reviewer"))
+            c = self.serve(Client([init(1), call(2, "new_session", self.args(role="reviewer")),
+                                   call(3, "new_session", self.args(name="n2", role="reviewer@deadbeef")),
+                                   call(4, "new_session", self.args(name="n3", role=7)),
+                                   call(5, "new_session", self.args(name="n4", role="reviewer@" + sha[:8]))]), confirm=False, run=new_runner())
+        self.assertEqual(seen, ["reviewer@" + sha[:8]])
+        for rid, text in ((2, "名稱@sha8"), (3, sha[:8]), (4, "參數 role 要是字串")):
+            self.assertTrue(c.response(rid)["result"]["isError"], rid)
+            self.assertIn(text, tool_text(c.response(rid)))
+        self.assertFalse(c.response(5)["result"]["isError"])
+
     def test_list_sessions_shows_the_model(self):
         write_rows(self.cfg.registry_path, [Row("b", "claude", "alice", "sb", "/w/b", model="opus[1m]"),
                                             Row("a", "claude", "alice", "sa", "/w/a")], "t", self.cfg.history_dir)

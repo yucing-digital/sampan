@@ -26,6 +26,7 @@ from . import (
     limits,
     procs,
     remote,
+    roles,
     send_restore,
     steps,
     store,
@@ -37,12 +38,12 @@ from . import hubproto as hp
 from . import restore as restore_mod
 from .claude_state import Reply, TurnInfo, after_marker, command_reply, find_transcript
 from .claude_state import reply_to as claude_reply_to
-from .clock import fmt_local, parse_iso
+from .clock import fmt_local, now_iso, parse_iso
 from .codex_state import _is_codex, find_rollout
 from .codex_state import reply_to as codex_reply_to
 from .machine import registry_machine
 from .procs import is_descendant, list_procs
-from .registry import RegistryError, load_rows
+from .registry import RegistryError, load_rows, lock, write_rows
 from .screens import claude_input_state
 from .status import State, status_rows_light
 from .textwidth import text_width
@@ -425,6 +426,48 @@ def _profile_conflict(items, row, name, profile):
     return None
 
 
+ROLE_KEY = "role"  # extra of a dispatch that carries a role guide line: {"name", "sha", "sid"}; applied to the registry row once it is sent
+
+
+def _registry_rows(cfg):
+    """The registry rows, or [] when they cannot be read (a role is then left out of the message, never an error)."""
+    try:
+        return load_rows(cfg.registry_path, codex_profile=cfg.codex.profile)
+    except RegistryError:
+        return []
+
+
+def role_front(cfg, regs, row, message):
+    """(message, extra): the message with the role's guide line in front when the target session has a role and its
+    conversation is not the one the role was last put into (a /clear, or a Codex that had no thread yet); extra records
+    what to write to the row once the message is sent. A role that is not usable does not stop the send: the message
+    goes with a note saying so (and no extra, so the next one tries again). regs: the registry rows."""
+    reg = next((r for r in regs if (row.id and r.id == row.id) or (not row.id and r.tmux == row.name)), None)
+    if reg is None or not reg.role or not row.sid or row.sid == reg.role_sid:
+        return message, None
+    new, sha = roles.with_role(cfg, reg.role, message)
+    return new, ({ROLE_KEY: {"name": reg.role, "sha": sha, "sid": row.sid}} if sha else None)
+
+
+def _apply_roles(cfg, marks):
+    """After a dispatch carrying a role line went out: remember in the row which conversation holds the role now. Done
+    outside the dispatches lock, taking only the registry lock (the two are never nested). When it fails the row is left
+    as it was, so the next send puts the guide line in again: once too often, never too rarely."""
+    try:
+        with lock(cfg.state_dir):
+            rows = load_rows(cfg.registry_path, codex_profile=cfg.codex.profile)
+            changed = False
+            for to_id, m in marks:
+                r = next((x for x in rows if x.id == to_id and x.role == m["name"]), None)
+                if r is not None and (r.role_sha, r.role_sid) != (m["sha"], m["sid"]):
+                    r.role_sha, r.role_sid = m["sha"], m["sid"]
+                    changed = True
+            if changed:
+                write_rows(cfg.registry_path, rows, now_iso(), cfg.history_dir, machine=registry_machine(cfg))
+    except (RegistryError, OSError) as e:
+        _log(cfg, "send", f"角色引導送出了，但登記表沒記下（下一則訊息會再補一行）：{e}")
+
+
 def submit(cfg, run, caller, to, message, *, notify, now, snapshot_fn=None, status_fn=None, raw=False, batch=None,
            restore=False, profile=None, context_k=None):
     """Check the target and create a queued dispatch (outbox written, actions.log line). Dispatch, or why not (str).
@@ -471,11 +514,14 @@ def submit(cfg, run, caller, to, message, *, notify, now, snapshot_fn=None, stat
     if verdict.action == "block":
         ctxguard.notify_upstream(cfg, all_rows.values(), row, verdict, sender=_sender_name(caller), sender_id=sender_id, now=now)
         return verdict.text()
+    role_extra = None
+    if not raw:
+        message, role_extra = role_front(cfg, _registry_rows(cfg), row, message)
     r = _create(cfg, caller, to, row.agent, row.profile, message, "queued", now, notify=notify,
                 thread_id=(row.sid or None) if row.agent == "codex" else None, raw=raw, batch=batch, to_id=row.id,
                 restore=restore, profile=_restore_profile(row, profile) if restore else None,
                 same_row=row, context_k=context_k if restore else None,
-                extra={ctxguard.WARN_KEY: verdict.warn_extra()} if verdict.action == "warn" else None)
+                extra={**({ctxguard.WARN_KEY: verdict.warn_extra()} if verdict.action == "warn" else {}), **(role_extra or {})} or None)
     if isinstance(r, str):
         return r
     if verdict.action == "warn":
@@ -630,6 +676,7 @@ def submit_batch(cfg, run, caller, names, message, *, raw, notify, now, snapshot
 def _submit_batch_rest(cfg, caller, message, rows, targets, skipped, verdicts, restore, profile, context_k, raw, notify, now):
     if not targets:
         return "沒有可以送的 session：" + "；".join(f"{n}：{why}" for n, why in skipped)
+    regs = [] if raw else _registry_rows(cfg)
     try:
         with dispatch.transaction(cfg.state_dir, keep_days=cfg.keep_days) as items:
             bid, taken, made = _new_batch_id(items), items.ids, []
@@ -638,12 +685,14 @@ def _submit_batch_rest(cfg, caller, message, rows, targets, skipped, verdicts, r
                 if restore and (clash := _profile_conflict(items, row, row.name, want or "")):
                     skipped.append((row.name, clash))
                     continue
-                d = _record(cfg, caller, row.name, row.agent, row.profile, message, "queued", now, taken,
+                text, role_extra = (message, None) if raw else role_front(cfg, regs, row, message)
+                d = _record(cfg, caller, row.name, row.agent, row.profile, text, "queued", now, taken,
                             notify=notify, thread_id=(row.sid or None) if row.agent == "codex" else None, raw=raw,
                             batch=bid, to_id=row.id, restore=restore, profile=want,
                             context_k=context_k.get(row.name) if restore else None,
-                            extra=({ctxguard.WARN_KEY: verdicts[row.name].warn_extra()}
-                                   if row.name in verdicts and verdicts[row.name].action == "warn" else None))
+                            extra={**({ctxguard.WARN_KEY: verdicts[row.name].warn_extra()}
+                                      if row.name in verdicts and verdicts[row.name].action == "warn" else {}),
+                                   **(role_extra or {})} or None)
                 taken.add(d.id)
                 made.append(d)
             if not made:
@@ -734,10 +783,12 @@ def advance(cfg, run, did, *, sleep, snapshot_fn=None, status_fn=None, now=None,
     Raises DispatchError for an unknown id or an unreadable dispatches.json, RegistryError for a bad registry."""
     now = now or _utcnow()
     work = [] if restore else None
+    marks = []  # (target's registry id, role record) of the dispatches carrying a role guide line that went out here
     with dispatch.transaction(cfg.state_dir, keep_days=cfg.keep_days, ids=[did]) as items:
         d = next((x for x in items if x.id == did), None)
         if d is None:
             raise dispatch.DispatchError(f"沒有派工 {did}")
+        carrying = [x for x in items if x.state == "queued" and ROLE_KEY in x.extra]
         looks = _LockRows(cfg, run, snapshot_fn, status_fn, rows)
 
         def save():
@@ -765,7 +816,10 @@ def advance(cfg, run, did, *, sleep, snapshot_fn=None, status_fn=None, now=None,
                 owed = group[0]
             if _owes_notice(owed, items):
                 notify_caller(cfg, run, owed, sleep, rows=looks.fresh(), save=save, items=items)
+        marks = [(x.to_id, x.extra[ROLE_KEY]) for x in carrying if x.state == "sent" and x.to_id]
         result = replace(d)
+    if marks:
+        _apply_roles(cfg, marks)
     if work:  # claimed inside the lock above, done outside it; then one more look (the delivery, or the failure's notice)
         began = time.monotonic()
         for job in work:

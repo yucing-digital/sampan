@@ -535,6 +535,72 @@ def _wake(cfg):
     return out
 
 
+def _read_allowed(cfg, profile):
+    """Whether the profile's settings.json lets a session read the roles folder without asking: a bare Read, or a
+    Read(...) rule for that folder or a folder above it. Reads only; a missing or unreadable file says no."""
+    import json
+    try:
+        allow = json.loads((Path(profile.config_dir) / "settings.json").read_text())["permissions"]["allow"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    target = str((Path(cfg.state_dir) / "roles").resolve())
+    for rule in allow if isinstance(allow, list) else []:
+        if rule == "Read":
+            return True
+        if not (isinstance(rule, str) and rule.startswith("Read(") and rule.endswith(")")):
+            continue
+        inner = rule[5:-1]
+        base = str(Path(cfg.home) / inner[2:]) if inner.startswith("~/") else inner[1:] if inner.startswith("//") else inner
+        base = base.removesuffix("/**").removesuffix("/*").rstrip("/")
+        if base and (target == base or target.startswith(base + "/")):
+            return True
+    return False
+
+
+def _roles(cfg):
+    """Role definitions (0.42): nothing at all without a [definitions] section, an approval or a session with a role.
+    A wrong [definitions] (warn), an approval file that cannot be read (warn), a stored copy that is missing or changed
+    (warn), a role file that changed after it was approved (info), a session whose role is not approved (warn) or runs an
+    older version (info), and a profile that does not allow reading the roles folder (info: auto mode reads it anyway,
+    default mode asks). Reads only."""
+    from . import roles
+    d = cfg.definitions
+    out = [Check("warn", p, "改 config.toml 的 [definitions]") for p in d.problems]
+    out += [Check("info", f"[definitions] 有不認得的設定：{k}", "") for k in d.unknown]
+    try:
+        approved = roles.load_approvals(cfg)
+    except roles.RoleError as e:
+        return out + [Check("warn", str(e), "")]
+    try:
+        regs = [r for r in load_rows(cfg.registry_path, codex_profile=cfg.codex.profile) if r.role]
+    except RegistryError:
+        regs = []
+    if not approved and not regs and not out and d.path is None:
+        return out
+    for name, v in sorted(approved.items()):
+        if problem := roles.stored_problem(cfg, v["sha"]):
+            out.append(Check("warn", f"角色 {name}（{v['sha'][:8]}）核准了，但存檔不能用：{problem}", f"請人重新 sampan definitions approve {name}"))
+        elif d.path is not None:
+            try:
+                src = roles.read_source(cfg, name).sha
+            except roles.RoleError as e:
+                out.append(Check("info", f"角色 {name} 的來源讀不了：{e}", "已核准的存檔還能用"))
+            else:
+                if src != v["sha"]:
+                    out.append(Check("info", f"角色 {name} 的來源已改成 {src[:8]}，核准的是 {v['sha'][:8]}", f"看過後 sampan definitions show {name}、approve"))
+    for r in regs:
+        if r.role not in approved:
+            out.append(Check("warn", f"{r.tmux} 的角色 {r.role} 沒有核准：送訊息時只會附一則「沒附角色」的說明", f"請人 sampan definitions approve {r.role}"))
+        elif r.role_sha and r.role_sha != approved[r.role]["sha"]:
+            out.append(Check("info", f"{r.tmux} 用的 {r.role} 是 {r.role_sha[:8]}，現在核准的是 {approved[r.role]['sha'][:8]}", "它 /clear 之後收到的第一則訊息會換成新版"))
+    need = sorted({r.profile for r in regs if r.agent == "claude" and r.profile in cfg.profiles})
+    for name in need:
+        if not _read_allowed(cfg, cfg.profiles[name]):
+            out.append(Check("info", f"profile {name}：settings.json 沒有允許讀角色資料夾",
+                             "auto 模式照樣能讀；default 模式每次都會問：在該 profile 的 permissions.allow 加 Read(~/.local/state/sampan/roles/**)（sampan 不代加）"))
+    return out
+
+
 def _ctx(cfg):
     """The context check before a send (0.39): nothing at all when there is no [ctx] and no ctx.json. A wrong [ctx]
     value (warn), a ctx.json that cannot be read (warn: the check lets everything through), roles without pm while a
@@ -1250,6 +1316,7 @@ def run_checks(cfg, run, *, now, uid, sampan_path=None, proc_root=PROC_ROOT, whi
             + _notify(cfg, now)
             + _wake(cfg)
             + _ctx(cfg)
+            + _roles(cfg)
             + _ctx_alerts(cfg, now)
             + _dispatch_store(cfg, run, rows_fn, start_of)
             + _transcript_retention(cfg)

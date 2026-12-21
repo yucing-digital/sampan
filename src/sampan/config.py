@@ -195,6 +195,19 @@ CTX_ROLES_DEFAULT = (("pm", 400_000),)
 CTX_LIMIT_MIN, CTX_LIMIT_MAX = 10_000, 2_000_000
 
 
+DEFINITIONS_KEYS = ("path",)
+
+
+@dataclass(frozen=True)
+class DefinitionsCfg:
+    """[definitions] (0.42): where the role files are read from (a folder of <name>.md). path None: no source set, so
+    `sampan definitions approve` has nothing to read; roles already approved keep working. A wrong value is a problem
+    (doctor says so), never an error: a typo here must not break `sampan send`."""
+    path: Path | None = None
+    unknown: tuple = ()
+    problems: tuple = ()
+
+
 @dataclass(frozen=True)
 class CtxCfg:
     """[ctx] (0.39): what `sampan send` does when the target's context is over the limit. roles is a tuple of
@@ -231,6 +244,7 @@ class Config:
     notify: dict = field(default_factory=dict)  # {owner: NotifyCfg}
     wake: WakeCfg = WakeCfg()
     ctx: CtxCfg = CtxCfg()
+    definitions: DefinitionsCfg = DefinitionsCfg()
     update_repo: str | None = None  # [update] repo in its normal form; None when the file does not set one (the default source)
 
     @property
@@ -428,6 +442,7 @@ def load_config(path, *, home=None, state_dir=None):
         notify=_load_notify(data.get("notify"), table),
         wake=_load_wake(data.get("wake"), table),
         ctx=_load_ctx(data.get("ctx"), table),
+        definitions=_load_definitions(data.get("definitions"), table, expand),
         update_repo=_load_update(data.get("update"), table),
     )
 
@@ -560,6 +575,20 @@ def _load_update(raw, table):
         return validate_repo(raw["repo"])
     except RepoError as e:
         raise ConfigError(f"[update] repo 不能用：{e}") from None
+
+
+def _load_definitions(raw, table, expand):
+    """[definitions] path = "<folder>" ("~/" is the home folder). Never raises for a value."""
+    if raw is None:
+        return DefinitionsCfg()
+    raw = dict(table(raw, "[definitions]"))
+    unknown = tuple(k for k in raw if k not in DEFINITIONS_KEYS)
+    if "path" not in raw:
+        return DefinitionsCfg(None, unknown)
+    v = raw["path"]
+    if not isinstance(v, str) or not v.strip() or not (v.startswith("~/") or os.path.isabs(v)):
+        return DefinitionsCfg(None, unknown, (f"[definitions] path 要是絕對路徑（或 ~/ 開頭），目前是 {v!r}，當作沒設",))
+    return DefinitionsCfg(expand(v), unknown)
 
 
 def _load_wake(raw, table):
