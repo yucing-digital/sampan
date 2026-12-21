@@ -1,7 +1,6 @@
 """0.43: the per-session environment (envstore, `sampan env`, `new --env`) and the launch paths that refuse before they
 stop or create anything when it does not pass."""
 import argparse
-import dataclasses
 import json
 import os
 import tempfile
@@ -14,7 +13,7 @@ from sampan import plugin_apply as pa
 from sampan.registry import Row, load_rows, write_rows
 from sampan.restart import RestartPlan, cmd_restart
 from sampan.restore import cmd_restore, start_one
-from sampan.session_run import cmd_forget, cmd_move, cmd_new
+from sampan.session_run import cmd_forget, cmd_new
 from tests.fakes import FakeRunner, cp
 from tests.helpers import TOML, make_env
 from tests.test_restore import A, B, dead

@@ -96,8 +96,9 @@ class ActionLogTest(unittest.TestCase):
             pa.update_plugins(cfg, None, self.shown.append)
         pa.update_markets(cfg, None, self.shown.append)  # no profiles: prints nothing
         pa.check_latest(cfg, None, self.shown.append, snap)
-        pa.restart_profiles(cfg, None, self.shown.append, None, ["p"], stop_fn=lambda *a, **k: k["left"].append("b") or 0,
-                            restore_fn=None)
+        with unittest.mock.patch.object(pa.envstore, "problems_of_profile", return_value={}):  # cfg is a stand-in here
+            pa.restart_profiles(cfg, None, self.shown.append, None, ["p"], stop_fn=lambda *a, **k: k["left"].append("b") or 0,
+                                restore_fn=None)
         labels = [line.split("] ")[0].split(" [", 1)[1] for line in self.lines()]
         self.assertEqual(labels, ["plugin 更新", "重開"])
 
@@ -128,8 +129,9 @@ class ActionLogTest(unittest.TestCase):
         def restore_fn(cfg, run, out, ask, **kw):
             seen["answer"] = kw["on_prompt"]("s1", "claude", NS(question="Q?", options=("A",)))
             return 0
-        pa.restart_profiles(self.cfg, None, self.shown.append, None, ["p"], on_prompt=lambda *a: 0,
-                            stop_fn=lambda *a, **k: k["stopped"].append("s1") or 0, restore_fn=restore_fn)
+        with unittest.mock.patch.object(pa.envstore, "problems_of_profile", return_value={}):
+            pa.restart_profiles(self.cfg, None, self.shown.append, None, ["p"], on_prompt=lambda *a: 0,
+                                stop_fn=lambda *a, **k: k["stopped"].append("s1") or 0, restore_fn=restore_fn)
         self.assertEqual(seen["answer"], 0)
         self.assertTrue(self.lines()[-1].endswith("[重開] s1（claude）提示「Q?」→ 1. A"))
 
