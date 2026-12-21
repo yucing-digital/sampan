@@ -48,7 +48,7 @@ def boot_versions(state_dir):
             conn.close()
     except sqlite3.Error:
         return {}
-    return {(pid, started): v for pid, started, raw in rows if started and (v := started_version(raw))}
+    return {(pid, started): v for pid, started, raw in rows if started and isinstance(raw, str) and (v := started_version(raw))}
 
 
 def version_string(started, installed):

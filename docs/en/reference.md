@@ -117,7 +117,7 @@ Version 1 and 2 files are still read (a missing `agent` counts as `claude`, a mi
 Times (`saved_at`, `seen_at`, the history file names) are written in UTC (`+00:00`) and converted to local time only for
 display; history files left by older versions may be named in local time.
 
-**Keys sampan does not know (from 0.45)**: a field added by a newer version is read by 0.45 and later and written back unchanged, but **not maintained and not obeyed** (after a `/clear` or a profile switch a value tied to the conversation can be stale). A new field that restricts something still raises `version`, so an older sampan refuses the file. **On a downgrade**: 0.44 and older refuse the whole file when a row has a key they do not know (nothing is overwritten or lost), as before; a **header** key (anything but `version`, `machine`, `saved_at`, `sessions`) they ignore and **drop at their next write**.
+**Keys sampan does not know (from 0.45)**: a field added by a newer version is read by 0.45 and later and written back unchanged, but **not maintained and not obeyed** (after a `/clear` or a profile switch a value tied to the conversation can be stale). A new field that restricts something still raises `version`, so an older sampan refuses the file. **On a downgrade**: 0.44 and older refuse the whole file when a row has a key they do not know (nothing is overwritten), as before. 0.43 and older suggest restoring a file from `history/` in that error: **do not**, it throws away the newer keys and the changes since; upgrade or reconnect instead; a **header** key (anything but `version`, `machine`, `saved_at`, `sessions`) they ignore and **drop at their next write**.
 
 ## `env/<registry id>.json` (`version = 1`, in the state folder, 0.43)
 

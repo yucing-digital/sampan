@@ -55,7 +55,7 @@ The hub (`hub/`, the `sampan hub` side on a hub host): `core.py` (machines, enve
 ## Registry versions
 
 From 0.45 a row key or header key of `registry.json` that sampan does not know is kept (`Row.extra` for a row) and written
-back, so a newer version can add a field without breaking the older processes that are still running. Such an older sampan
+back, so a newer version can add a field without breaking the processes of 0.45 or later that are still running (0.44 and older still refuse it). Such an older sampan
 keeps the value but neither maintains it (after a `/clear` or a switch it can be stale) nor obeys it. So:
 
 - A field that only describes or remembers something may be added without raising `VERSION`, if a stale value is harmless.

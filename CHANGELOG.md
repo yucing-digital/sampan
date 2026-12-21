@@ -7,7 +7,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [0.45.0] - 2026-12-21
 
-**Upgrading**: nothing to do first; the registry file is written as before. `TREE_RULES` is unchanged. Sessions still have to be reconnected (`/mcp` → sampan → Reconnect) or restarted to run the new code; the notice printed by this update is still 0.44's judgement. **Downgrade**: keeping unknown keys starts with 0.45. 0.44 and older refuse a registry with a row key they do not know (nothing is overwritten), and they silently **drop an unknown header key** at their next write.
+**Upgrading**: nothing to do first; the registry file is written as before. `TREE_RULES` is unchanged. Sessions still have to be reconnected (`/mcp` → sampan → Reconnect) or restarted to run the new code; the notice printed by this update is still 0.44's judgement. **Downgrade**: keeping unknown keys starts with 0.45. 0.44 and older refuse a registry with a row key they do not know (nothing is overwritten; 0.43 and older suggest restoring from `history/`, which would throw the newer keys and recent changes away: do not), and they silently **drop an unknown header key** at their next write.
 
 ### Added
 - **The registry keeps what it does not know.** A row key or header key written by a newer sampan is read and written back instead of refusing the file (rows) or dropping it (header). It is kept, not maintained and not obeyed, so a new field that restricts something still raises `VERSION` (ARCHITECTURE.md, "Registry versions").

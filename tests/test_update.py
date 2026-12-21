@@ -867,6 +867,19 @@ class BootVersionNoticeTest(unittest.TestCase):
         (state / "dispatches.db").write_text("not a database")
         self.assertEqual(heartbeat.boot_versions(state), {})
 
+    def test_the_web_settings_page_judges_by_the_beat_too(self):
+        from sampan import webview
+        from tests.helpers import make_env
+        cfg = make_env(Path(tempfile.mkdtemp()))
+        with mock.patch("sampan.update.stale_sampan_processes", return_value=[]) as stale, \
+                mock.patch("sampan.update.read_cache", return_value=None), mock.patch("sampan.update.repo", return_value="r"):
+            webview.Reader(cfg, FakeRunner(strict=True)).settings()
+        self.assertEqual(stale.call_args.kwargs["state_dir"], cfg.state_dir)
+
+    def test_a_version_that_is_not_text_is_ignored(self):
+        from sampan import heartbeat
+        self.assertEqual(heartbeat.boot_versions(self.state({202: ("t", 5)})), {})
+
     def test_doctor_lists_the_sessions_to_reconnect(self):
         from sampan import doctor
         from tests.helpers import make_env

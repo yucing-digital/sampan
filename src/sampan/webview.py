@@ -362,7 +362,7 @@ class Reader:
         return None if d is None else self._dispatch_row(d, full=True)
 
     def settings(self):
-        stale = update_mod.stale_sampan_processes(self.run, installed_at=self.installed_at)
+        stale = update_mod.stale_sampan_processes(self.run, installed_at=self.installed_at, state_dir=self.cfg.state_dir)
         groups = {}
         for p in stale or []:
             groups.setdefault((p["command"], p["where"]), []).append(p["pid"])
