@@ -115,6 +115,24 @@ MCP `list_sessions` 頂層多一個 `limits`：`running`、`starting`、`limit`�
 
 `version = 1`、`2` 的舊檔仍可讀（缺的 `agent` 視為 `claude`、`pid` 視為 `null`、`id` 與 `alias` 由 `sampan migrate` 補上），0.15 寫入時一律是 3。0.14 以前的 sampan 讀到 3 會拒絕、不覆蓋；要降到 0.14 就先降到 0.16、在那裡跑 `sampan migrate --revert`（見下）。每次改寫前，若 session 有實際變動（`seen_at`、`pid`、`server` 不算），會把舊檔複製到 `history/registry-<時間>.json`（保留最近 20 份）。時間（`saved_at`、`seen_at`、歷史檔名）一律以 UTC 寫入（`+00:00`），畫面上顯示時才換成本地時間；舊版留下的歷史檔名可能是本地時間。
 
+## `env/<登記表 id>.json`（`version = 1`，在狀態資料夾裡，0.43）
+
+每個 session 啟動時帶的環境變數，一個 session 一個檔（`env/` 資料夾 0700、檔案 0600；改的時候拿狀態資料夾裡的 `env.lock`）。只有 `sampan env set|unset` 和 `sampan new --env`（人在一般終端機）會寫；**登記表不動**（`registry.json` 仍是 `version = 3`，不加欄位），舊版 sampan 不讀這個資料夾。
+
+```json
+{"version": 1, "env": {"GH_CONFIG_DIR": "/Users/u/.config/gh-repo"}, "session_id": "設定時的對話 id", "at": "設定時間（UTC）"}
+```
+
+| 項目 | 說明 |
+|---|---|
+| `env` | 目前只認 `GH_CONFIG_DIR`。值要是乾淨的絕對路徑（不含 `.`、`..`、重複的 `/`、控制或看不見的字元，1024 字內）、存在的資料夾、不是符號連結、擁有者是你自己、別人不可寫。**每次啟動前**都重新檢查（不只 `env set` 當下，因為檔案可以手改）；手改成別的變數名稱也會被拒絕 |
+| 啟動指令 | 有 `GH_CONFIG_DIR` 時，啟動指令前面加 `env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN GH_CONFIG_DIR=<值>`（含空白的路徑會被正確引起來），和 profile 自己的 `CLAUDE_CONFIG_DIR`／`CODEX_HOME` 並用。Claude 的 `settings.json` `env` 區塊是啟動後才套用，`env -u` 擋不住，`doctor` 會提醒 |
+| `session_id` | 設定時那個 session 的對話 id，只給 `sampan env show` 對照（`/clear` 之後也會不同；你用同一個名字重開另一個 session 時，登記列會承接舊的 id，也就承接這個 env，`show` 的提示是讓你注意這件事） |
+| 壞檔或版本不認得 | 只有**那一個 session** 的啟動被拒絕並說原因，且不會被覆蓋；`sampan env unset <名稱>`（不帶 KEY）能整個清掉。`env/` 資料夾本身讀不了（符號連結、權限）時每個 session 的啟動都被拒絕，`doctor` 警告。沒有檔案的 session 沒有 env，照舊啟動 |
+| 拒絕啟動的位置 | 在停止或建立任何東西之前：`restore`（選單標「跳過」、`_launch` 在 `tmux new-session` 之前再驗一次）、`send --restore`（含喚醒，在換 profile 搬逐字稿之前）、`restart` 與 plugin 重開（不停那個 session）、`move`／`switch`（agent 還沒收到 `/exit`、逐字稿還沒搬）、畫面就地接回、`--dry-run`（印原因，不印指令）。`forget`／`profile forget` 的「對話還在：…」提示在清掉紀錄**之前**組好，驗不過就只印對話 id |
+| 清除 | `sampan forget`、`sampan profile forget` 一併刪（後者也清該 session 的 ctx 與 wake 紀錄，舊版漏掉）；孤兒檔由 `doctor` 列出，不會自己刪 |
+| 降版 | 降回 0.42 以前：舊版不讀 `env/`，這些 session 下次接回就用預設的 gh 登入（大範圍 token），而且 `doctor` 也看不到它。降版前先 `sampan env show` |
+
 ## `folders.json`（`version = 2`，在狀態資料夾裡）
 
 session 資料夾，只給畫面和 `sampan folder` 用；`save`、`restore`、重開機接回都不讀也不寫它，登記表也不放資料夾。版本 2 的格式是 `{"version": 2, "folders": {"<資料夾 id>": {"name": "甲", "parent": "<上層資料夾 id 或 null>", "collapsed": false}}, "sessions": {"<session id>": "<資料夾 id>"}, "pending": {"<名稱>": "<資料夾 id>"}}`：資料夾有自己的 id 與上層，session 用登記表的 `id` 歸屬，所以 session 或資料夾改名、搬層都不會掉歸屬（只有被動到的那一筆變）；`pending` 放還沒有登記表那一列的成員（例如 `sampan new` 先放進資料夾的 Codex），照名稱等著。版本 1 是 `{"version": 1, "folders": {"客戶/甲": {"collapsed": false}}, "sessions": {"<名稱>": "客戶/甲"}}`（路徑為鍵，用 `/` 分層，每段不能是空的、不含控制字元），仍可讀，0.15 寫入時一律是 2；沒有 `id` 的成員在登記表升級前仍照版本 1 寫。不在 `sessions` 裡的 session 在最外層。讀寫時用登記表的鎖；檔 600。登記表沒有的 session 不會列出，資料夾沒寫的上層會自動補上。檔案讀不到、不是 JSON、`version` 不是 1 或 2 時，列表平坦列出全部 session，所有資料夾操作回 2 並說明，壞檔不會被覆寫。

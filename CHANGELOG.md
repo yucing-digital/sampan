@@ -5,6 +5,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+**Upgrading**: nothing to do first; the registry is not changed, so an older sampan that is still running keeps reading it. `TREE_RULES` is unchanged. **Downgrade**: before 0.43 the `env/` folder is not read: a session that had an env starts with the default gh login (the wide token) the next time it is reattached; run `sampan env show` first.
+
+### Added
+- **A gh login per session (env)**. `sampan env set <session> GH_CONFIG_DIR=<folder> | unset <session> [KEY] | show [<session>]` (set and unset are for a person at a terminal) and `sampan new … --env GH_CONFIG_DIR=<folder>` (a person only, Claude only; Codex is refused with the way round it; the MCP `new_session` has no env parameter) keep `env/<registry id>.json`, one file per session, outside the registry. Only `GH_CONFIG_DIR` is accepted. The launch line gets `env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN GH_CONFIG_DIR=<folder>`: it applies when the agent is started (`new`, `restore`, `restart`, `switch`, `move`, `send --restore`), not after a `/clear`.
+- **Fail closed, before anything is touched.** The value is checked again at every launch (an absolute clean path of a folder that exists, is not a symlink, is yours and is not writable by others; a record that is broken or of an unknown version). A row that fails is refused with the reason in `restore` (marked skipped, `new-session` is not reached), `send --restore` (before a profile switch moves a transcript), `restart` and a plugin restart (the session is not stopped), `move` / `switch` (before `/exit`), reattaching from the screen and `--dry-run`. A broken file holds back only its own session.
+- `sampan doctor` checks env records (broken, not passing, orphan), a gh token variable exported in a shell rc file or in a profile's `settings.json` `env` block, and whether git's credential helper for github.com is `gh auth git-credential` (checked only; sampan never sets it).
+- Docs: the recipe for a narrow gh login for a repo role (`gh auth login --with-token --insecure-storage` into a 0700 folder, check both sides with `gh auth status`; scope: open pull requests and push working branches, not main and not tags). A fine-grained token with `--with-token` is **not tested yet**.
+
+### Changed
+- `sampan forget` builds its "conversation still there" line before the env record is cleared, and `sampan profile forget` now also clears the removed sessions' env, ctx and wake records (ctx and wake were left behind before). `sampan new` and `sampan env` are in the person-only table (`new` only with `--env`).
+
+### Not in this version
+- The service directory (`sampan service`, MCP `list_services`) is 0.44. Codex `new --env`, other variables than `GH_CONFIG_DIR`, and any isolation between sessions of one user (this is a least-privilege default, not a security boundary).
+
 ## [0.42.0] - 2026-12-21
 
 **Upgrading**: restart the Claude sessions (or `/mcp` → Reconnect) and the sampan screen before you use `--role`: an older sampan that is still running (`mcp serve`, the screen, a watcher) cannot read a registry as soon as one row has a role. Without `[definitions]` and `--role` nothing changes. `TREE_RULES` is unchanged. **Before a downgrade, `sampan forget` the sessions that used a role** (an older sampan refuses to read the registry and never overwrites it; opening them again without a role does not help, the old rows stay). The first message after each `/clear` writes the registry once, one more history snapshot.
