@@ -304,6 +304,25 @@ class StorageTest(unittest.TestCase):
         with self.assertRaises(RegistryError):
             load_rows(self.path)
 
+    def test_a_field_this_version_does_not_know_points_at_a_newer_sampan_not_at_history(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        for doc in ({"version": 3, "sessions": [{"tmux": "a", "agent": "claude", "profile": "p", "session_id": A, "cwd": "/c", "later": 1}]},
+                    {"version": 4, "sessions": []}):
+            self.path.write_text(json.dumps(doc))
+            with self.assertRaises(RegistryError) as cm:
+                load_rows(self.path)
+            text = str(cm.exception)
+            for needle in ("較新版", "Reconnect", "不要從 history 還原"):
+                self.assertIn(needle, text)
+            self.assertNotIn("挑一份還原", text)
+        self.assertIn("later", str(self._load_error({"version": 3, "sessions": [{"later": 1}]})))
+
+    def _load_error(self, doc):
+        self.path.write_text(json.dumps(doc))
+        with self.assertRaises(RegistryError) as cm:
+            load_rows(self.path)
+        return cm.exception
+
     def test_history_keeps_last_n(self):
         for i in range(5):
             write_rows(self.path, [Row(f"s{i}", "claude", "alice", A, "/c")], NOW, self.hist, keep=3)

@@ -3,7 +3,7 @@ import json
 import os
 import shutil
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 from . import ids
@@ -148,6 +148,10 @@ def lock(state_dir):
             fcntl.flock(fh, fcntl.LOCK_UN)
 
 
+NEWER_HELP = ("多半是較新版 sampan 寫的。不會覆蓋它；請重新啟動這個程式（agent 裡用 /mcp → Reconnect，畫面就關掉重開）或升級 sampan；"
+              "不要從 history 還原（會丟掉較新的紀錄）。")
+
+
 def load_rows(path, *, codex_profile=""):
     path = Path(path)
     if not path.exists():
@@ -156,7 +160,11 @@ def load_rows(path, *, codex_profile=""):
         data = json.loads(path.read_text())
         version = data["version"]
         if version not in READABLE:
-            raise RegistryError(f"{path} 是未知的版本 {version!r}（只認得 1、2、3）。不會覆蓋它；請升級 sampan 或從 state/history/ 挑一份還原。")
+            help_ = NEWER_HELP if type(version) is int and version > max(READABLE) else "不會覆蓋它；請從 state/history/ 挑一份還原。"
+            raise RegistryError(f"{path} 是未知的版本 {version!r}（只認得 1、2、3）。{help_}")
+        known = {f.name for f in fields(Row)}
+        if extra := sorted({k for s in data["sessions"] if isinstance(s, dict) for k in s} - known):
+            raise RegistryError(f"{path} 有這個版本不認得的欄位（{'、'.join(extra)}）：{NEWER_HELP}")
         rows = [Row(**({"agent": "claude", "pid": None} | s)) for s in data["sessions"]]
     except (OSError, ValueError, KeyError, TypeError) as e:
         raise RegistryError(f"{path} 無法解析（{e}）。不會覆蓋它；請從 state/history/ 挑一份還原。") from e
