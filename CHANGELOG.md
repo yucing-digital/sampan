@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-21
+
 **Upgrading**: restart the Claude sessions (or `/mcp` → Reconnect) and the sampan screen before you use `--role`: an older sampan that is still running (`mcp serve`, the screen, a watcher) cannot read a registry as soon as one row has a role. Without `[definitions]` and `--role` nothing changes. `TREE_RULES` is unchanged. **Before a downgrade, `sampan forget` the sessions that used a role** (an older sampan refuses to read the registry and never overwrites it; opening them again without a role does not help, the old rows stay). The first message after each `/clear` writes the registry once, one more history snapshot.
 
 ### Added
