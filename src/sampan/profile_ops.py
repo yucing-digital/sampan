@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import actionlog, ctxstore, envstore, folder_cmd, registry, usage, wakeswitch
+from . import actionlog, catalog, ctxstore, envstore, folder_cmd, registry, usage, wakeswitch
 from .clock import now_iso, now_stamp
 from .config import ConfigError, load_config
 from .config_edit import NAME_RE, _k, _s, append_section, remove_profile, remove_table, rename_profile, set_profile_flag
@@ -406,4 +406,6 @@ def cmd_profile_forget(cfg, run, out, ask, name, *, proc_root=PROC_ROOT):
             wakeswitch.forget(cfg.state_dir, r.id)
             ctxstore.forget(cfg.state_dir, r.id)
             envstore.forget(cfg.state_dir, r.id)
+            for service in catalog.forget(cfg.state_dir, r.id):
+                out(f"  服務 {service} 指向 {r.tmux}，一起從服務目錄移除")
     return 0

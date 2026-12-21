@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
-from . import actionlog, codex_approval, codex_daemon, launchd, mcp_install, migrate, procs, store, verified
+from . import actionlog, catalog, codex_approval, codex_daemon, launchd, mcp_install, migrate, procs, store, verified
 from . import deps as deps_mod
 from . import update as update_mod
 from .claude_state import read_session_files, stale_session_files
@@ -687,6 +687,34 @@ def _env(cfg, run):
         out.append(Check("warn", f"git 對 github.com 的 credential helper 不是 gh（{value[:60]}）：git push 不會用 session 的 GH_CONFIG_DIR", "sampan 不代設；要用 gh 的登入請自己確認 git config（gh auth setup-git 會改共用的設定）"))
     elif helper.returncode != 0 or not value:
         out.append(Check("info", "git 沒有針對 github.com 設 credential helper：push 用哪個登入取決於全域與系統的設定", "sampan 不代設"))
+    return out
+
+
+def _services(cfg):
+    """The service directory (0.44): nothing at all without services.json. A file that cannot be read (warn), an entry whose
+    session is gone or now directs others (warn), retired or on another conversation than when it was added (info)."""
+    try:
+        if not catalog.load(cfg.state_dir):
+            return []
+        rows = load_rows(cfg.registry_path, codex_profile=cfg.codex.profile)
+        items = catalog.listing(cfg, rows)
+    except catalog.CatalogError as e:
+        return [Check("warn", str(e), "服務目錄讀不了：agent 查不到任何服務；修好或移走 state/services.json 再重新登記")]
+    except RegistryError:
+        return []  # reported by the registry check
+    by_id = {r.id: r for r in rows if r.id}
+    out = []
+    for i in items:
+        name, row = i["name"], by_id.get(i["session_id"])
+        if row is None:
+            out.append(Check("warn", f"服務 {name} 指向的 session 已不在登記表", f"sampan service remove {name}"))
+            continue
+        if refusal := catalog.below(cfg, row, rows)[0]:
+            out.append(Check("warn", f"服務 {name}：{refusal}", f"sampan service remove {name}"))
+        if i["state"] == "retired":
+            out.append(Check("info", f"服務 {name} 的 session {row.tmux} 是 retired", "要叫得起來得先 sampan activate"))
+        if i["conversation_changed"]:
+            out.append(Check("info", f"服務 {name} 的 session {row.tmux} 登記後對話換過", "/clear 之後也會這樣；如果是同名重開的另一個 session，確認它該不該提供這個服務（sampan service remove 再 add）"))
     return out
 
 
@@ -1407,6 +1435,7 @@ def run_checks(cfg, run, *, now, uid, sampan_path=None, proc_root=PROC_ROOT, whi
             + _ctx(cfg)
             + _roles(cfg)
             + _env(cfg, run)
+            + _services(cfg)
             + _ctx_alerts(cfg, now)
             + _dispatch_store(cfg, run, rows_fn, start_of)
             + _transcript_retention(cfg)

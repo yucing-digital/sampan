@@ -5,6 +5,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-21
+
+**Upgrading**: nothing to do first; the registry is not changed. `TREE_RULES` is unchanged. Restart the Claude sessions (or `/mcp` → Reconnect) to get the `list_services` tool. **Downgrade**: before 0.44 `services.json` is not read: the service directory and `list_services` are simply not there; the file stays.
+
+### Added
+- **Service directory**. `sampan service add --from <draft.toml> --sha <full sha256> | list | show <name> | remove <name>` keeps `services.json` in the state folder: which session offers what. add and remove are for a person at a terminal; add shows the whole draft, wants the sha of the text that was read and asks y. A session that has others under it in `tree.json` (or is `[tree] root`), or already offers a service, is refused. An entry records the conversation id when it was added and is marked when the conversation is another one now.
+- MCP `list_services` (read only, no approval): what each service provides and which session it is. `approval` is the current `[mcp] confirm`; nothing about approval is stored, and the directory starts, stops and approves nothing.
+- `sampan forget` and `sampan profile forget` also remove the removed sessions' service entries; `sampan doctor` checks the entries (session gone, retired, another conversation, now directing others, unreadable file).
+
+### Fixed
+- A registry with a field (or version) this sampan does not know now says it was most likely written by a newer sampan: restart this program (`/mcp` → Reconnect) or upgrade, and do **not** restore from history. Only versions from 0.44 on say so; an older running program still prints the old text.
+
+### Changed
+- `AGENTS.md`: `sampan restart` is for a person (it already refused an agent).
+
+### Not in this version
+- Service packs (`pack`), the `context` role driver, and any isolation between sessions of one user.
+
 ## [0.43.0] - 2026-12-21
 
 **Upgrading**: nothing to do first; the registry is not changed, so an older sampan that is still running keeps reading it. `TREE_RULES` is unchanged. **Downgrade**: before 0.43 the `env/` folder is not read: a session that had an env starts with the default gh login (the wide token) the next time it is reattached; run `sampan env show` first.

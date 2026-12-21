@@ -260,6 +260,12 @@ def build_parser():
                         help="每個 session 啟動時帶的環境變數（0.43，只收 GH_CONFIG_DIR：這個 session 預設用哪個 gh 登入）：set／unset 只有你自己在一般終端機能用，下次啟動才生效；show 看現況")
     ev.add_argument("action", choices=["set", "unset", "show"])
     ev.add_argument("args", nargs="*", help=argparse.SUPPRESS)
+    sv = sub.add_parser("service", usage="sampan service add --from <草稿檔> [--sha <完整 sha>] | list | show <名稱> | remove <名稱>",
+                        help="服務目錄（0.44）：登記哪個 session 提供什麼，agent 用 list_services 唯讀查（add／remove 只有你自己在一般終端機能用）")
+    sv.add_argument("action", choices=["add", "list", "show", "remove"])
+    sv.add_argument("args", nargs="*", help=argparse.SUPPRESS)
+    sv.add_argument("--from", dest="src", help="add 用：草稿檔（TOML：name、provides、session、credential、wake）")
+    sv.add_argument("--sha", help="add 用：你看過的那一版草稿的完整 sha256（不帶 --sha 只顯示全文和 sha）")
     df = sub.add_parser("definitions", usage="sampan definitions list | show <名稱> | approve <名稱> --sha <完整 sha>",
                         help="角色定義（0.42）：list 看有哪些、show 看全文與 sha、approve 核准一版（只有你自己在一般終端機能核准）")
     df.add_argument("action", choices=["list", "show", "approve"])
@@ -1246,6 +1252,9 @@ def _dispatch(cfg, args):
     if cmd == "env":
         from .envcmd import cmd_env
         return cmd_env(cfg, run, out, args.action, list(args.args))
+    if cmd == "service":
+        from .catalogcmd import cmd_service
+        return cmd_service(cfg, out, args.action, list(args.args), src=args.src, sha=args.sha)
     if cmd == "definitions":
         from .definitionscmd import cmd_definitions
         return cmd_definitions(cfg, out, args.action, list(args.args), sha=args.sha)

@@ -63,6 +63,7 @@ PERSON_ARGV = {
     "send-batch --restore": ["send-batch", "x", "-m", "hi", "--restore"],
     "send-batch --raw": ["send-batch", "x", "-m", "/compact", "--raw"],
     "profile forget": ["profile", "forget", "work"], "dispatches resend": ["dispatches", "resend", "ab12"],
+    "service add": ["service", "add", "--from", "d.toml"], "service remove": ["service", "remove", "x"],
     "ctx role": ["ctx", "role", "x", "pm"], "ctx limit": ["ctx", "limit", "x", "300k"], "ctx role --clear": ["ctx", "role", "x", "--clear"],
 }
 

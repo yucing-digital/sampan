@@ -65,6 +65,15 @@ def name_problem(name):
     return None
 
 
+def invisible_char(text, allowed=ALLOWED_CONTROL):
+    """The first character of text that shows as nothing or moves the cursor (other than those in allowed), or None."""
+    for ch in text:
+        if ((unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp") and ch not in allowed)
+                or any(lo <= ord(ch) <= hi for lo, hi in INVISIBLE)):
+            return ch
+    return None
+
+
 def text_problem(data):
     """Why these bytes are not a role file, or None: strict UTF-8, within MAX_BYTES, and no invisible or control
     characters (direction marks, zero-width characters and the like could hide an instruction from the person approving)."""
@@ -76,12 +85,8 @@ def text_problem(data):
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         return "角色檔不是合法的 UTF-8"
-    for ch in text:
-        cat = unicodedata.category(ch)
-        o = ord(ch)
-        if ((cat in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp") and ch not in ALLOWED_CONTROL)
-                or any(lo <= o <= hi for lo, hi in INVISIBLE)):
-            return f"角色檔含看不見的字元 U+{o:04X}（{unicodedata.name(ch, cat)}），不收；用文字編輯器找出來刪掉"
+    if ch := invisible_char(text):
+        return f"角色檔含看不見的字元 U+{ord(ch):04X}（{unicodedata.name(ch, unicodedata.category(ch))}），不收；用文字編輯器找出來刪掉"
     if "\r" in text.replace("\r\n", "\n"):  # a lone CR returns the cursor: the rest of the line would overwrite what the approver reads
         return "角色檔有單獨的 \\r（不是 \\r\\n 的一部分），不收；改成一般換行"
     return None

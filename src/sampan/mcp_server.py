@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import (
+    catalog,
     channel,
     channel_local,
     channel_remote,
@@ -112,6 +113,12 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {
          "remote": {"type": "boolean", "default": False,
                     "description": "也列出自己其他機器上已發布的 session（來自 hub，要 sampan connect 在跑）"}}}},
+    {"name": "list_services",
+     "description": "列出使用者登記的服務：哪個 session 提供什麼（provides）、session 名稱與 session_id（用 send 找它；停著就 restore=true）、"
+                    "agent、profile、state（登記表：active／retired／gone＝session 不在了；有沒有在跑用 list_sessions 看）、credential（只有名稱與範圍，沒有值）、"
+                    "approval（目前的 [mcp] confirm：confirm＝送訊息要使用者核准；不是服務自己的設定）、conversation_changed（登記後對話換過：/clear，或同名重開的另一個 session）。"
+                    "只有使用者能登記和移除。唯讀。",
+     "inputSchema": {"type": "object", "properties": {}}},
     {"name": "send",
      "description": "傳一則訊息給另一個執行中的 sampan session（對方閒著才送，忙就排隊）。回傳派工編號；"
                     "wait=true 時最多等 60 秒，做完就連回覆一起回。沒等到的，完成或失敗時會在你的 session 送出一則通知，"
@@ -754,6 +761,12 @@ class Server:
                     out["ctx_alerts"] = ctxalerts.as_json(alerts)
         except Exception:  # noqa: BLE001  a reminder must never break the tool
             pass
+
+    def tool_list_services(self, args):
+        try:
+            return {"services": catalog.listing(self.cfg, load_rows(self.cfg.registry_path, codex_profile=self.cfg.codex.profile))}
+        except (catalog.CatalogError, RegistryError) as e:
+            raise ToolError(str(e)) from e
 
     def tool_folder_move(self, args):
         names, dest = args.get("sessions"), args.get("folder")

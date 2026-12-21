@@ -133,6 +133,21 @@ MCP `list_sessions` 頂層多一個 `limits`：`running`、`starting`、`limit`�
 | 清除 | `sampan forget`、`sampan profile forget` 一併刪（後者也清該 session 的 ctx 與 wake 紀錄，舊版漏掉）；孤兒檔由 `doctor` 列出，不會自己刪 |
 | 降版 | 降回 0.42 以前：舊版不讀 `env/`，這些 session 下次接回就用預設的 gh 登入（大範圍 token），而且 `doctor` 也看不到它。降版前先 `sampan env show` |
 
+## `services.json`（`version = 1`，在狀態資料夾裡，0.44）
+
+服務目錄（`sampan service`，MCP `list_services`），檔案 0600，改的時候拿 `services.lock`。和 `sampan connect install` 裝的系統服務（launchd／systemd）無關。只有人在終端機的 `service add|remove`（以及 `forget`、`profile forget` 順手清掉）會寫；舊版 sampan 不讀它。`services` 以服務名稱為鍵：
+
+| 欄位 | 說明 |
+|---|---|
+| `provides` | 一行說明提供什麼（最多 300 字） |
+| `session` | 登記表 id（改名不影響） |
+| `session_id` | 登記時的對話 id；不同時標「對話換過」 |
+| `credential` | 憑證的名稱與範圍，**不是值**（可空） |
+| `wake` | `restore` 或空字串 |
+| `added_at` | UTC |
+
+不存核准欄位：`list`、`show`、`list_services` 回的 `approval` 是當下的 `[mcp] confirm`（`confirm`／`none`）。不認得的欄位忽略並原樣寫回；版本不認得或讀不了的檔不會被覆蓋，`list_services` 回錯誤、`doctor` 警告。
+
 ## `folders.json`（`version = 2`，在狀態資料夾裡）
 
 session 資料夾，只給畫面和 `sampan folder` 用；`save`、`restore`、重開機接回都不讀也不寫它，登記表也不放資料夾。版本 2 的格式是 `{"version": 2, "folders": {"<資料夾 id>": {"name": "甲", "parent": "<上層資料夾 id 或 null>", "collapsed": false}}, "sessions": {"<session id>": "<資料夾 id>"}, "pending": {"<名稱>": "<資料夾 id>"}}`：資料夾有自己的 id 與上層，session 用登記表的 `id` 歸屬，所以 session 或資料夾改名、搬層都不會掉歸屬（只有被動到的那一筆變）；`pending` 放還沒有登記表那一列的成員（例如 `sampan new` 先放進資料夾的 Codex），照名稱等著。版本 1 是 `{"version": 1, "folders": {"客戶/甲": {"collapsed": false}}, "sessions": {"<名稱>": "客戶/甲"}}`（路徑為鍵，用 `/` 分層，每段不能是空的、不含控制字元），仍可讀，0.15 寫入時一律是 2；沒有 `id` 的成員在登記表升級前仍照版本 1 寫。不在 `sessions` 裡的 session 在最外層。讀寫時用登記表的鎖；檔 600。登記表沒有的 session 不會列出，資料夾沒寫的上層會自動補上。檔案讀不到、不是 JSON、`version` 不是 1 或 2 時，列表平坦列出全部 session，所有資料夾操作回 2 並說明，壞檔不會被覆寫。
@@ -245,6 +260,7 @@ stdio MCP server（每行一則 JSON-RPC 2.0；協定版本 `2025-06-18`，clien
 | 工具 | 參數 | 回傳 | 核准 |
 |---|---|---|---|
 | `list_sessions` | 無 | `machine`（`id`、`name`：這台機器）；`sessions`：每列 `name`、`id`（完整 id；其他工具可用名稱或 id 指定）、`machine`（這台機器的 id）、`alias`（沒設是 `""`）、`model`（沒設是 `""`）、`agent`、`profile`、`cwd`、`folder`（所在資料夾，`""` 是最上層；`folders.json` 讀不到時全是 `""`，`warning` 說明）、`state`（`running`、`stopped`、`retired`…；舊版的合併顯示值，retired 的一律是 `retired`，要知道有沒有在跑讀 `live`）、`registry`（登記表怎麼標：`active`、`retired`，沒登記是 `""`；0.27）、`live`（實際有沒有在跑：`running`、`stopped`、`unknown`＝tmux 讀不到；0.27）、`activity`（`idle`、`busy`…）、`last`（UTC ISO 或 `null`）、`wake`（`on`、`suspended`、`""`；0.38，見 [hub.md](hub.md)）；讀不到 tmux 時多一個 `warning` | 不問 |
+| `list_services` | 無 | `services`：每個服務的 `name`、`provides`、`session`（名稱，不在了是 `""`）、`session_id`（登記表 id）、`agent`、`profile`、`state`（`active`／`retired`／`gone`）、`credential`（名稱與範圍）、`wake`、`approval`（目前的 `[mcp] confirm`）、`conversation_changed`。唯讀，不需核准（0.44） |
 | `send` | `session`（名稱或 id）、`message`、`raw`（預設 `false`，直接送：單行、`/` 開頭、最長 500 字、只限 Claude）、`wait`（預設 `false`） | `dispatch`、`state`，做完時有 `reply`，還沒送出時有 `reason`。`wait` 最多等 60 秒；沒等到的照樣留著，完成或失敗時往呼叫者的 session 送一則通知 | 問 |
 | `new_session` | `name`、`target`（`claude:<profile>`、`<profile>` 或 `codex`）、`cwd`、`message`、`folder`（選填，跟 `sampan new --folder` 一樣，沒有就建立）、`model`（選填，跟 `sampan new --model` 一樣；Claude 帶 `--model`，Codex 帶 `-m`）、`role`（選填，0.42，寫成 `名稱@sha8`：核准過的角色和 `sampan definitions approve` 印的版本；不是 `名稱@sha8` 的格式、沒核准或 sha8 和核准的版本不同就拒絕，所以核准畫面上看到的就是實際用的那一版；開場訊息前面會加一行指向角色檔的引導，之後這個 session `/clear` 再收到訊息時補回） | `dispatch`（跟 `sampan new --message` 一樣，開場訊息的派工）。新目錄的信任提示：`confirm = true` 而且呼叫的是 Claude Code（它的權限提示顯示完整參數；Codex 還沒確認，不自動信任）時，你已在權限提示看過 `cwd`，sampan 只替你信任「提示上顯示的正是這個 `cwd`」的那一個；其他提示（別的目錄、更新、認不出的選單）和 `confirm = false` 時一律不按鍵，回 `isError` 說停在哪個提示、`tmux attach -t <名稱>` 進去處理，開場訊息處理完才開始（派工照樣可用 `dispatch_result` 看）。Claude 在時限內沒啟動完成（例如停在登入或主題畫面）也回 `isError`；已替你信任的目錄會寫在訊息裡 | 問 |
 | `send_batch` | `sessions`（名稱清單，不能重複）、`message`、`raw`（預設 `false`）、`wait`（預設 `false`，最多 60 秒） | `batch`（批次編號）、`items`（每筆 `session`、`dispatch`、`state`、`reply`／`reason`）、`skipped`（**清單**，每筆 `session`、`reason`）。只送給執行中而且閒著的，其他不排隊；整批做完才送一則通知 | 問（一次） |

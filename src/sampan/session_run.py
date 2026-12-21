@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import actionlog, envstore, folder_cmd, folders, ids, limits, roles, steps, treemarks
+from . import actionlog, catalog, envstore, folder_cmd, folders, ids, limits, roles, steps, treemarks
 from .claude_state import move_transcript, transcript_carry, transcript_problem
 from .clock import now_iso
 from .codex_state import _is_codex, codex_pid_in_pane, find_rollout
@@ -830,6 +830,8 @@ def cmd_forget(cfg, run, out, name, *, dry_run=False):
             from . import ctxstore
             ctxstore.forget(cfg.state_dir, row.id)  # also its own lock
             envstore.forget(cfg.state_dir, row.id)
+            for service in catalog.forget(cfg.state_dir, row.id):
+                out(f"  服務 {service} 指向它，一起從服務目錄移除")
         folder_cmd.sync_session(cfg, out, "forget", name)  # after the lock: the registry lock is not reentrant
     out(hint)
     return 0

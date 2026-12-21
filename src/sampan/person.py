@@ -27,6 +27,7 @@ COMMAND_TABLE = {
     "forget": PERSON, "rename": PERSON, "activate": PERSON,
     "send": FLAGS, "send-batch": FLAGS,
     "dispatches": ACTIONS, "profile": ACTIONS, "wake": ACTIONS, "ctx": ACTIONS, "definitions": ACTIONS, "env": ACTIONS,
+    "service": ACTIONS,
     "new": FLAGS,  # 0.43: a new session is for anyone; --env (the gh login it starts with) is a person's
     # each has its own guard, or moves no session
     "ui": ALLOWED,  # the plain loop checks inside (ui.actions); the curses screen has a terminal
@@ -55,6 +56,9 @@ ACTION_TABLE = {
     ("definitions", None): ALLOWED,
     # 0.43: which gh login a session starts with; show only reads
     ("env", "set"): PERSON, ("env", "unset"): PERSON, ("env", "show"): ALLOWED, ("env", None): ALLOWED,
+    # 0.44: what agents are told they can ask for, and from whom; list and show only read
+    ("service", "add"): PERSON, ("service", "remove"): PERSON, ("service", "list"): ALLOWED, ("service", "show"): ALLOWED,
+    ("service", None): ALLOWED,
     ("ctx", "role"): PERSON, ("ctx", "limit"): PERSON, ("ctx", "show"): ALLOWED, ("ctx", None): ALLOWED,
 }
 
@@ -65,7 +69,7 @@ GUARDED_BY_CONFIRM = frozenset({"send", "send-batch", ("dispatches", "resend")})
 def label(cmd, args):
     """The command as the person would type it (for the refusal text)."""
     action = getattr(args, "action", None)
-    if cmd in ("dispatches", "profile", "wake", "token", "ctx", "definitions", "env") and action:
+    if cmd in ("dispatches", "profile", "wake", "token", "ctx", "definitions", "env", "service") and action:
         return f"sampan {cmd} {action}"
     if cmd == "update" and getattr(args, "set_repo", None) is not None:
         return "sampan update --set-repo"
