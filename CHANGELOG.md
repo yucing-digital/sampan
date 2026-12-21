@@ -5,6 +5,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+**Upgrading**: nothing to do; without `[definitions]` everything behaves as before. `TREE_RULES` is unchanged. A registry row that has a role makes an older sampan refuse to read the registry (as for `model`): before a downgrade, open the sessions that used a role again without one.
+
+### Added
+- **Role definitions (stage 1)**. `[definitions] path` names a folder of `<name>.md` files. `sampan definitions list | show <name> | approve <name> --sha <full sha256>` (`approve` is for a person at a terminal: it shows the text, wants the full sha you read, and asks y) stores the approved version as a read-only copy `roles/<sha256>.md` and records it in `definitions.json`. A role file must be a regular file of at most 32 KB, strict UTF-8, with no invisible or control characters and no lone `\r`.
+- `sampan new … --role <name>` (MCP `new_session` `role` = `name@sha8`, which must be the approved version) puts a one-line guide to the role copy in front of the first message and records `role`, `role_sha` and `role_sid` on the row (all left out of the file while empty). A role that is not approved is refused. With `--role` alone (no `--message`) the guide line is the first message, so the command goes through the same agent gate as `--message`.
+- After a `/clear` the conversation id differs from `role_sid`: the next message sent to that session through sampan (`send`, `send-batch`, MCP) gets the guide line again, for the version approved then. The row is updated after the message went out, outside the dispatches lock (the registry lock is taken alone). Direct `/` commands get nothing; a role that is not usable does not stop a message, it goes with a note.
+- `sampan doctor` reports a role file that changed after approval, a lost or changed copy, a session whose role is not approved, and a profile whose `settings.json` does not allow `Read(~/.local/state/sampan/roles/**)` (Claude in default permission mode asks before reading a path outside its working folder; auto mode did not in tests).
+
+### Not in this version
+- `restore --role`, `sampan definitions set`, a diff when approving, `list_sessions` showing the role, and a context-MCP source.
+
 ## [0.41.0] - 2026-12-20
 
 **Upgrading**: nothing new to do; `TREE_RULES` is unchanged, so no new `sampan tree enable`. A `sampan` process that is still running an older version (a watcher, an old MCP server) keeps the old rule until it is restarted; the heartbeat is written the same way, so old and new readers work side by side.
