@@ -49,9 +49,14 @@ class SourceTest(RolesBase):
         self.put("bidi", "ok \u202e evil")
         self.put("zero", "ok\u200bhidden")
         self.put("ctl", "ok\x1b[31m")
+        self.put("lonecr", "good line\rbad overwrite")
+        self.put("ignorable", "a\u034fb")
+        self.put("selector", "a\ufe0fb")
+        self.put("tag", "a\U000e0041b")
+        self.put("hangul", "a\u3164b")
         (self.src / "link.md").symlink_to(self.src / "big.md")
         (self.src / "dir.md").mkdir()
-        for name in ("big", "empty", "bad-utf8", "bidi", "zero", "ctl", "link", "dir", "missing"):
+        for name in ("big", "empty", "bad-utf8", "bidi", "zero", "ctl", "lonecr", "ignorable", "selector", "tag", "hangul", "link", "dir", "missing"):
             with self.assertRaises(roles.RoleError, msg=name):
                 roles.read_source(self.cfg, name)
 

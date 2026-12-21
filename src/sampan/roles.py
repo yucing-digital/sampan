@@ -26,6 +26,9 @@ NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 MAX_BYTES = 32 * 1024
 ALLOWED_CONTROL = ("\n", "\t", "\r")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+# Default_Ignorable_Code_Point characters outside the "Cf" category (they show as nothing, so a line could hide among them)
+INVISIBLE = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x3164, 0x3164), (0xFE00, 0xFE0F),
+             (0xFFA0, 0xFFA0), (0xE0000, 0xE0FFF))
 
 
 class RoleError(Exception):
@@ -74,8 +77,12 @@ def text_problem(data):
         return "角色檔不是合法的 UTF-8"
     for ch in text:
         cat = unicodedata.category(ch)
-        if cat in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp") and ch not in ALLOWED_CONTROL:
-            return f"角色檔含看不見的字元 U+{ord(ch):04X}（{unicodedata.name(ch, cat)}），不收；用文字編輯器找出來刪掉"
+        o = ord(ch)
+        if ((cat in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp") and ch not in ALLOWED_CONTROL)
+                or any(lo <= o <= hi for lo, hi in INVISIBLE)):
+            return f"角色檔含看不見的字元 U+{o:04X}（{unicodedata.name(ch, cat)}），不收；用文字編輯器找出來刪掉"
+    if "\r" in text.replace("\r\n", "\n"):  # a lone CR returns the cursor: the rest of the line would overwrite what the approver reads
+        return "角色檔有單獨的 \\r（不是 \\r\\n 的一部分），不收；改成一般換行"
     return None
 
 
