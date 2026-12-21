@@ -537,24 +537,42 @@ def _wake(cfg):
 
 def _read_allowed(cfg, profile):
     """Whether the profile's settings.json lets a session read the roles folder without asking: a bare Read, or a
-    Read(...) rule for that folder or a folder above it. Reads only; a missing or unreadable file says no."""
+    Read(...) rule for that folder or one above it. Only the two absolute forms count: `//path` and `~/path` (a single
+    leading `/` is relative to the settings file's project, which says nothing here). Both sides are resolved. Reads
+    only; a missing or unreadable file says no."""
     import json
     try:
         allow = json.loads((Path(profile.config_dir) / "settings.json").read_text())["permissions"]["allow"]
     except (OSError, ValueError, KeyError, TypeError):
         return False
-    target = str((Path(cfg.state_dir) / "roles").resolve())
+    target = (Path(cfg.state_dir) / "roles").resolve()
     for rule in allow if isinstance(allow, list) else []:
         if rule == "Read":
             return True
         if not (isinstance(rule, str) and rule.startswith("Read(") and rule.endswith(")")):
             continue
         inner = rule[5:-1]
-        base = str(Path(cfg.home) / inner[2:]) if inner.startswith("~/") else inner[1:] if inner.startswith("//") else inner
-        base = base.removesuffix("/**").removesuffix("/*").rstrip("/")
-        if base and (target == base or target.startswith(base + "/")):
-            return True
+        if inner.startswith("~/"):
+            raw = str(Path(cfg.home) / inner[2:])
+        elif inner.startswith("//"):
+            raw = inner[1:]
+        else:
+            continue
+        raw = raw.removesuffix("/**").removesuffix("/*").rstrip("/")
+        if raw:
+            base = Path(raw).resolve()
+            if target == base or base in target.parents:
+                return True
     return False
+
+
+def _roles_rule(cfg):
+    """The allow rule for the roles folder: `Read(~/...)` under the home folder, else `Read(//absolute/path)`."""
+    d = (Path(cfg.state_dir) / "roles").resolve()
+    try:
+        return f"Read(~/{d.relative_to(Path(cfg.home).resolve())}/**)"
+    except ValueError:
+        return f"Read(/{d}/**)"
 
 
 def _roles(cfg):
@@ -597,7 +615,7 @@ def _roles(cfg):
     for name in need:
         if not _read_allowed(cfg, cfg.profiles[name]):
             out.append(Check("info", f"profile {name}：settings.json 沒有允許讀角色資料夾",
-                             "auto 模式照樣能讀；default 模式每次都會問：在該 profile 的 permissions.allow 加 Read(~/.local/state/sampan/roles/**)（sampan 不代加）"))
+                             f"auto 模式照樣能讀；default 模式每次都會問：在該 profile 的 permissions.allow 加 {_roles_rule(cfg)}（sampan 不代加）"))
     return out
 
 

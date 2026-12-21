@@ -392,6 +392,7 @@ def _cmd_new(cfg, run, out, name, target, cwd, *, dry_run=False, sleep=time.slee
     if not wait:
         if agent == "codex":
             _late_model_note(out, name, model)
+            _late_role_note(out, name, role_name)
         return 0
     trusted, waiting = [], []  # waiting: auto answered SKIP for a slow redraw, which is not a refusal
 
@@ -452,6 +453,7 @@ def _cmd_new(cfg, run, out, name, target, cwd, *, dry_run=False, sleep=time.slee
             f" 才會建立）；認出後 sampan save 會補登")
     if agent == "codex":
         _late_model_note(out, name, model)
+        _late_role_note(out, name, role_name)
     return 1
 
 
@@ -630,6 +632,13 @@ def _late_model_note(out, name, model):
     """Codex is registered by `sampan save` after its first prompt, which does not know the model it was started with."""
     if model:
         out(f"  這個 Codex 已用 -m {model} 啟動；登記後請跑 sampan model {name} {model}，之後接回、restart 才會帶同一個模型")
+
+
+def _late_role_note(out, name, role):
+    """A Codex row made by `sampan save` (the thread id did not show up in time) does not carry the role: the guide line in
+    the first message went out, but no later message gets it again."""
+    if role:
+        out(f"  ⚠ {name} 的角色 {role}：開場訊息已帶角色引導，但登記表沒記下角色（Codex 要等 sampan save 登記）；之後 /clear 不會自動補回")
 
 
 def model_problem(model):

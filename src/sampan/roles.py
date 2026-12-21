@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import stat
 import unicodedata
 from contextlib import contextmanager
@@ -20,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .clock import now_iso
-from .fsutil import PRIVATE_FILE, atomic_write, private_dir
+from .fsutil import PRIVATE_FILE, atomic_write, private_dir, try_chmod
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 MAX_BYTES = 32 * 1024
@@ -178,12 +179,12 @@ def store(cfg, role):
     path = role_path(cfg, role.sha)
     if stored_problem(cfg, role.sha) is None:
         return path
-    tmp = d / f".{role.sha}.tmp-{os.getpid()}"
+    tmp = d / f".{role.sha}.tmp-{os.getpid()}-{secrets.token_hex(4)}"
     try:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)  # never an existing name or a link
         with os.fdopen(fd, "wb") as fh:
             fh.write(role.text.encode("utf-8"))
-        os.chmod(tmp, 0o400)
+            try_chmod(fh.fileno(), 0o400)  # the open descriptor, not the path
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
@@ -242,6 +243,7 @@ def approved_role(cfg, name, sha8=None):
 
 def guide_line(path, sha):
     """The one line put in front of a message: where the role is and which version."""
+    path = Path(os.path.abspath(path))  # a relative state folder would give the session a path it cannot use
     return f"〔角色定義：{path}（sha {sha[:8]}｜file），請先讀這個檔〕"
 
 

@@ -110,7 +110,7 @@ MCP `list_sessions` 頂層多一個 `limits`：`running`、`starting`、`limit`�
 | `model` | 選填（0.20）：這個 session 啟動時帶的模型（Claude 是 `--model`，Codex 是 `-m`，0.39.1 起 Codex 的列也能設）；沒設就**沒有這個 key**（檔案跟舊版寫的一樣）。只是啟動參數，不寫 profile 的 `settings.json`，也不動 `~/.codex/config.toml`。舊版 sampan 讀到有 `model` 的列會拒絕讀這份登記表（跟任何不認得的 key 一樣，不會覆蓋檔案）；先 `sampan model <名稱> --clear` 再降版 |
 | `role` | 選填（0.42）：這個 session 開場時用的角色名稱（`sampan new --role`）；沒有就**沒有這個 key** |
 | `role_sha` | 選填（0.42）：最近一次放在它訊息前面的角色全文的完整 sha256；沒有角色就沒有這個 key |
-| `role_sid` | 選填（0.42）：角色最近一次放進的那段對話的 id；之後對話 id 變了（`/clear`），下一則訊息會再補一行角色引導。沒有角色就沒有這個 key。**舊版 sampan 讀到有這三個 key 的登記表會拒絕（不會覆蓋檔案）**；降版前先把用過角色的 session 清掉角色（目前沒有指令：重新開 session，或請人在登記表備份後編輯） |
+| `role_sid` | 選填（0.42）：角色最近一次放進的那段對話的 id；之後對話 id 變了（`/clear`），下一則訊息會再補一行角色引導。沒有角色就沒有這個 key。**舊版 sampan 讀到有這三個 key 的登記表會拒絕（不會覆蓋檔案）**，而且只要有一列帶 role，還在跑的舊版 `mcp serve`、畫面、watcher 一讀就全壞；降版前先 `sampan forget` 這些用過角色的 session（沒有指令能只拿掉角色）。每次 `/clear` 後第一則訊息送出時會寫一次登記表，所以多一份歷史快照 |
 | `alias` | 別名：自由文字、不可空白、不含控制字元、最長 50 字；`""` 是沒設（以名稱代替）。改別名不動 tmux 也不動 id，下次啟動才套用到 Claude 的 `--name` 與 Remote Control 名稱 |
 
 `version = 1`、`2` 的舊檔仍可讀（缺的 `agent` 視為 `claude`、`pid` 視為 `null`、`id` 與 `alias` 由 `sampan migrate` 補上），0.15 寫入時一律是 3。0.14 以前的 sampan 讀到 3 會拒絕、不覆蓋；要降到 0.14 就先降到 0.16、在那裡跑 `sampan migrate --revert`（見下）。每次改寫前，若 session 有實際變動（`seen_at`、`pid`、`server` 不算），會把舊檔複製到 `history/registry-<時間>.json`（保留最近 20 份）。時間（`saved_at`、`seen_at`、歷史檔名）一律以 UTC 寫入（`+00:00`），畫面上顯示時才換成本地時間；舊版留下的歷史檔名可能是本地時間。

@@ -13,6 +13,9 @@ USAGE = "sampan definitions list | show <名稱> | approve <名稱> --sha <完�
 
 def cmd_definitions(cfg, out, action, args, *, sha=None, ask=input):
     """Exit codes: 0 done / shown, 2 a wrong command line, a role that cannot be used, or nothing changed."""
+    if sha is not None and action != "approve":
+        out("❌ --sha 只用在 approve")
+        return 2
     if action == "list" and not args:
         return _list(cfg, out)
     if action in ("show", "approve") and len(args) == 1:

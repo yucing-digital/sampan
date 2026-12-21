@@ -2,6 +2,7 @@
 import dataclasses
 import hashlib
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -156,6 +157,22 @@ class ApproveTest(RolesBase):
         self.approve()
         self.assertEqual(p.read_text(), TEXT)
 
+    def test_the_temp_file_is_never_an_existing_name_or_a_link(self):
+        self.put()
+        role = roles.read_source(self.cfg, "reviewer")
+        d = roles.roles_dir(self.cfg)
+        d.mkdir(parents=True)
+        victim = self.tmp / "victim"
+        victim.write_text("keep")
+        with mock.patch("secrets.token_hex", return_value="0000"):
+            (d / f".{role.sha}.tmp-{os.getpid()}-0000").symlink_to(victim)
+            with self.assertRaises(OSError):
+                roles.store(self.cfg, role)
+        self.assertEqual(victim.read_text(), "keep")
+
+    def test_the_guide_line_path_is_absolute(self):
+        self.assertTrue(roles.guide_line("rel/x.md", SHA).split("：")[1].startswith("/"))
+
     def test_roles_folder_as_a_symlink_is_refused(self):
         self.put()
         self.cfg.state_dir.mkdir(parents=True, exist_ok=True)
@@ -224,6 +241,11 @@ class CommandTest(RolesBase):
         self.assertEqual(self.run_("approve", ["reviewer"], sha=SHA, ask=lambda _p: "")[0], 2)
         self.assertEqual(self.run_("approve", ["reviewer"], sha=SHA, ask=lambda _p: (_ for _ in ()).throw(EOFError()))[0], 2)
         self.assertEqual(roles.load_approvals(self.cfg), {})
+
+    def test_sha_is_only_for_approve(self):
+        self.put()
+        self.assertEqual(self.run_("show", ["reviewer"], sha=SHA)[0], 2)
+        self.assertEqual(self.run_("list", [], sha=SHA)[0], 2)
 
     def test_usage_and_a_missing_source(self):
         for action, args in (("list", ["x"]), ("show", []), ("approve", ["a", "b"])):
@@ -296,6 +318,19 @@ class SendTest(Base):
         self.assertEqual((r.role, r.role_sha, r.role_sid), ("reviewer", SHA, new))
         d2 = self.submit(message="again")
         self.assertNotIn("角色定義", d2.text)
+
+    def test_a_message_taken_through_the_inbox_marks_the_role_too(self):
+        from sampan import inbox
+        from tests.test_ctx_notify import mcp_caller
+        new = "99999999-2222-3333-4444-555555555555"
+        self.set_row("b", sid=new)
+        d = self.submit()
+        self.assertIn("角色定義", d.text)
+        text = inbox.take(self.cfg, mcp_caller(ID_B, "b"), rows=list(self.rows.values()), now=NOW)
+        self.assertIn(d.id, text)
+        self.assertEqual(self.stored(d.id).state, "sent")
+        self.assertEqual(self.row().role_sid, new)
+        self.assertNotIn("角色定義", self.submit(message="next").text)
 
     def test_a_cancelled_message_does_not_mark_the_role_as_delivered(self):
         new = "99999999-2222-3333-4444-555555555555"
@@ -370,6 +405,16 @@ class NewTest(RolesBase):
         self.assertIn(SHA[:8], "\n".join(lines))
 
 
+class CodexNoteTest(unittest.TestCase):
+    def test_a_codex_row_that_save_will_make_is_warned_about(self):
+        from sampan import session_run
+        lines = []
+        session_run._late_role_note(lines.append, "n1", "reviewer")
+        session_run._late_role_note(lines.append, "n2", "")
+        self.assertEqual(len(lines), 1)
+        self.assertIn("n1", lines[0])
+
+
 class NewRoleTest(RolesBase):
     B = "bbbbbbbb-0000-4000-8000-000000000002"
 
@@ -433,7 +478,7 @@ class DoctorTest(RolesBase):
         settings.parent.mkdir(parents=True, exist_ok=True)
         target = str((self.cfg.state_dir / "roles").resolve())
         for rule, want in (("Read", True), (f"Read(/{target}/**)", True), (f"Read(/{target}/*)", True),
-                           ("Read(//elsewhere/**)", False), ("Bash(ls)", False), (f"Read(/{str(self.cfg.state_dir.resolve())}/**)", True)):
+                           ("Read(//elsewhere/**)", False), (f"Read({target}/**)", False), ("Bash(ls)", False), (f"Read(/{str(self.cfg.state_dir.resolve())}/**)", True)):
             settings.write_text(json.dumps({"permissions": {"allow": [rule]}}))
             self.assertEqual(doctor._read_allowed(self.cfg, prof), want, rule)
         settings.write_text("{nope")

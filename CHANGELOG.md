@@ -5,7 +5,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-**Upgrading**: nothing to do; without `[definitions]` everything behaves as before. `TREE_RULES` is unchanged. A registry row that has a role makes an older sampan refuse to read the registry (as for `model`): before a downgrade, open the sessions that used a role again without one.
+**Upgrading**: restart the Claude sessions (or `/mcp` → Reconnect) and the sampan screen before you use `--role`: an older sampan that is still running (`mcp serve`, the screen, a watcher) cannot read a registry as soon as one row has a role. Without `[definitions]` and `--role` nothing changes. `TREE_RULES` is unchanged. **Before a downgrade, `sampan forget` the sessions that used a role** (an older sampan refuses to read the registry and never overwrites it; opening them again without a role does not help, the old rows stay). The first message after each `/clear` writes the registry once, one more history snapshot.
 
 ### Added
 - **Role definitions (stage 1)**. `[definitions] path` names a folder of `<name>.md` files. `sampan definitions list | show <name> | approve <name> --sha <full sha256>` (`approve` is for a person at a terminal: it shows the text, wants the full sha you read, and asks y) stores the approved version as a read-only copy `roles/<sha256>.md` and records it in `definitions.json`. A role file must be a regular file of at most 32 KB, strict UTF-8, with no invisible or control characters and no lone `\r`.
@@ -15,6 +15,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Not in this version
 - `restore --role`, `sampan definitions set`, a diff when approving, `list_sessions` showing the role, and a context-MCP source.
+- The guide line is added only by `submit` / `submit_batch` on this machine (a message taken through the doorbell records `role_sid` when it is taken). A `machine/session` message to another machine, a hub channel and a local-channel message get none. A Codex row made by `sampan save` (no conversation id in 15 seconds) has no role: `sampan new` warns, and later messages get no line.
 
 ## [0.41.0] - 2026-12-20
 

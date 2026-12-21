@@ -578,7 +578,8 @@ def _load_update(raw, table):
 
 
 def _load_definitions(raw, table, expand):
-    """[definitions] path = "<folder>" ("~/" is the home folder). Never raises for a value."""
+    """[definitions] path = "<folder>" ("~/" is the home folder). A wrong path value is a problem, not an error; a section that is
+    not a table is a ConfigError, like every other section."""
     if raw is None:
         return DefinitionsCfg()
     raw = dict(table(raw, "[definitions]"))
