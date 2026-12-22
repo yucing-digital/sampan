@@ -52,6 +52,12 @@ PEOPLE = {
                                             (201, 200, "antigravity", "/usr/share/antigravity/antigravity --type=utility --utility-sub-type=x")],
     "an editor on a file named like an agent": [(200, 100, "/usr/bin/vim", "/usr/bin/vim /x/bin/agy")],
     "a shell with an option before such a file": [(200, 100, "/bin/zsh", "/bin/zsh -x /x/bin/gemini")],
+    "an editor on a relative file": [(200, 100, "/usr/bin/vim", "/usr/bin/vim src/gemini")],
+    "an editor on a relative file, comm cut": [(200, 100, "/opt/homebrew/bi", "/opt/homebrew/bin/nvim work/copilot")],
+    "a script with such an argument": [(200, 100, "/bin/bash", "/bin/bash build.sh tools/agy")],
+    "the same on Linux": [(200, 100, "vim.basic", "/usr/bin/vim src/gemini")],
+    "a tmux client": [(200, 100, "/opt/homebrew/bi", "/opt/homebrew/bin/tmux attach work/gemini")],
+    "a node tool with such an argument": [(200, 100, "node", "node /opt/homebrew/bin/nodemon src/gemini")],
     "a zombie": [(200, 100, AGY, AGY, "Z")],
 }
 

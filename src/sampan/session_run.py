@@ -1527,7 +1527,7 @@ def rehome_stopped(cfg, run, out, name, row, profile, *, dry_run=False, launch=T
         row.profile = profile
         try:
             write_rows(cfg.registry_path, rows, now_iso(), cfg.history_dir, machine=registry_machine(cfg))
-        except OSError as e:
+        except (OSError, RegistryError) as e:
             if moved is not None:  # keep the transcript and the row in step: put the transcript back
                 try:
                     move_transcript(moved, cfg.profiles[old_profile].projects_dir)

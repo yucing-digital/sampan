@@ -21,13 +21,20 @@ PACKAGE = re.compile(r"(?:^|/)(@google/gemini-cli|@github/copilot)/")
 PACKAGES = {"@google/gemini-cli": "gemini", "@github/copilot": "copilot"}
 RUNTIMES = frozenset({"node", "nodejs", "bun"})
 VALUE_OPTIONS = frozenset({"-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions", "--env-file"})
-# the same for any of the names, when a folder with a space splits the path. A space followed by "/" or "-" ends the program (its
-# first argument starts there), so `/usr/bin/vim /x/bin/agy` is vim.
+# a path to one of the names in a folder with a space. The line alone does not say where the program ends (`/usr/bin/vim x/agy`), so
+# it is used only where something else does: _spaced for a program, "/bin/" before the name for a script.
 SPACED = re.compile(r"/(?:\S|\s(?![\s/-]))*?/(antigravity|agy|gemini|copilot)(?=\s|$)")
 PROGRAM = re.compile(r"^/.*?/antigravity(?=\s|$)")  # the program of a command line that starts with its full path (it may have spaces)
 BUNDLE = ".app/Contents/MacOS/"
 HELPER = "--type="
 HEADLESS = ("-p", "--print", "--prompt")
+
+
+def _spaced(p):
+    """Whether the program's own path has a space in it: macOS gives its first 16 characters as comm, and there is one in them.
+    (Linux gives the bare name, which needs no path. A space further on is not seen: such a program stays unknown.)"""
+    cut = p.args[:16]
+    return cut.startswith("/") and " " in cut.rstrip() and p.comm == os.path.basename(cut.rstrip())
 
 
 def _parse(p):
@@ -37,7 +44,7 @@ def _parse(p):
     for name in (p.comm, first):
         if name in NAMES:
             return NAMES[name], words[1:]
-    if (m := SPACED.match(p.args)) and first not in RUNTIMES:
+    if _spaced(p) and (m := SPACED.match(p.args)):
         return NAMES[m.group(1)], p.args[m.end():].split()
     if p.comm not in RUNTIMES and first not in RUNTIMES:
         return None, []
@@ -51,7 +58,7 @@ def _parse(p):
     script = words[i]
     if not script.endswith((".js", ".mjs", ".cjs")):  # a folder with a space splits the path: look up to the first option
         script = " ".join(words[i:]).split(" -", 1)[0]
-        if (m := SPACED.match(script)) and m.group(1) in SCRIPTS:
+        if (m := SPACED.match(script)) and m.group(1) in SCRIPTS and m.group(0).endswith(f"/bin/{m.group(1)}"):
             return SCRIPTS[m.group(1)], " ".join(words[i:])[m.end():].split()
     if m := PACKAGE.search(script):
         return PACKAGES[m.group(1)], script[m.end():].split()[1:] + words[i + len(script.split()):]

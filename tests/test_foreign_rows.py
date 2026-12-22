@@ -187,6 +187,16 @@ class ConfigTest(unittest.TestCase):
         self.assertNotEqual(cmd_profile_rename(cfg, FakeRunner(), said.append, "work", "g"), 0)
         self.assertEqual(cfg.path.read_text(), before)
 
+    def test_a_refused_registry_write_takes_the_config_edit_back(self):
+        from sampan.profile_ops import cmd_profile_rename
+        cfg = make_env(Path(tempfile.mkdtemp()))
+        cfg.registry_path.parent.mkdir(parents=True, exist_ok=True)
+        cfg.registry_path.write_text(json.dumps({"version": 3, "sessions": [{**KNOWN, "profile": "work"}]}))
+        before = cfg.path.read_text()
+        with mock.patch("sampan.registry.write_rows", side_effect=RegistryError("讀不回來")):
+            self.assertNotEqual(cmd_profile_rename(cfg, FakeRunner(), lambda s: None, "work", "new"), 0)
+        self.assertEqual(cfg.path.read_text(), before)
+
 
 if __name__ == "__main__":
     unittest.main()
