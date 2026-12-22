@@ -2,14 +2,21 @@
 
 URLs of plugins outside their marketplace come from someone else's marketplace.json, so git is kept narrow: https, ssh and
 http only, no prompts, no hooks or templates of the user, no checkout, time limits; text from there is cleaned before it is shown."""
+import json
+import posixpath
 import re
+import tempfile
 import time
+from dataclasses import dataclass
+from pathlib import Path
 
-from .config import redact, usable_source
+from .config import is_commit, parse_pin, redact, usable_source
+from .plugin_content import floating_source
 from .update import git_env
 
 ONE = 15  # seconds for one git command
 TOTAL = 90  # seconds for all of them in one sync
+BIGGEST = 5_000_000  # bytes of a JSON file that is read
 _CONTROL_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]+")
 _DOWN_RE = re.compile(r"could not resolve host|failed to connect|couldn't connect|connection (?:refused|timed out|reset)"
                       r"|operation timed out|network is unreachable|no route to host", re.I)
@@ -32,14 +39,44 @@ def _host(url):
     return url.split("://", 1)[-1].split("/", 1)[0].split("@")[-1].split(":")[0].lower()
 
 
+@dataclass(frozen=True)
+class Target:
+    """What a plugin would be at some place of its marketplace. commit None: not known, `why` says it; certain: it will
+    not work there either (not a network problem)."""
+    version: str = ""
+    commit: str | None = None
+    floating: str = ""
+    why: str = ""
+    certain: bool = False
+
+
+class Unknown(Exception):
+    def __init__(self, why, certain=False):
+        super().__init__(why)
+        self.why, self.certain = why, certain
+
+
 class Upstream:
-    """One sync's questions; every answer is asked once. A host that does not answer is not asked again."""
+    """One sync's questions; every answer is asked once. A host that does not answer is not asked again. A context
+    manager: the commits it looks at are kept in a temporary folder that goes away with it."""
 
     def __init__(self, run, clock=time.monotonic):
         self.run, self.clock = run, clock
         self.started = None
         self.down = {}  # host -> why
         self.refs = {}  # url -> ({ref name: commit}, problem)
+        self.folder = None  # TemporaryDirectory, once needed
+        self.repos = {}  # url -> bare repo
+        self.had = {}  # (url, commit, path) -> parsed JSON, None, or an Unknown
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        if self.folder is not None:
+            self.folder.cleanup()
+            self.folder = None
+        self.repos.clear()
 
     def git(self, args, url):
         """(stdout, "") or (None, why). url: the repo it may reach (some local-looking commands fetch, too)."""
@@ -91,3 +128,108 @@ class Upstream:
 
     def tag_problem(self, source, name):
         return self.tag(source, name)[1]
+
+    def _ask(self, args, url):
+        text, why = self.git(args, url)
+        if text is None:
+            raise Unknown(why, "not our ref" in why)
+        return text
+
+    def _repo(self, url):
+        if url not in self.repos:
+            if self.folder is None:
+                self.folder = tempfile.TemporaryDirectory(prefix="sampan-upstream-")
+            path = str(Path(self.folder.name) / str(len(self.repos)))
+            self._ask(["init", "-q", "--bare", "--template=", path], url)
+            for key, value in (("url", url), ("promisor", "true"), ("partialclonefilter", "blob:none")):
+                self._ask(["-C", path, "config", f"remote.o.{key}", value], url)
+            self.repos[url] = path
+        return self.repos[url]
+
+    def commit(self, url, ref):
+        """The commit of a ref (None: the default branch, or a commit, tag or branch)."""
+        if is_commit(ref):
+            return ref.lower()
+        if ref is not None and parse_pin(ref)[0] is None:
+            raise Unknown(f"ref {clean(ref, 60)} 看不懂")
+        refs, why = self.ls_remote(url)
+        names = ["HEAD"] if ref is None else [f"refs/heads/{ref}", f"refs/tags/{ref}^{{}}", f"refs/tags/{ref}"]
+        found = next((refs[n] for n in names if n in refs), None)
+        if not is_commit(found):
+            raise Unknown(why or f"沒有 {clean(ref or 'HEAD', 60)}", not why)
+        return found
+
+    def json_at(self, url, commit, path):
+        """The JSON object in a file of a commit; None when there is no such file or it is not one."""
+        key = (url, commit, path)
+        if key not in self.had:
+            try:
+                self.had[key] = self._json_at(url, commit, path)
+            except Unknown as e:
+                self.had[key] = e
+        if isinstance(self.had[key], Unknown):
+            raise self.had[key]
+        return self.had[key]
+
+    def _json_at(self, url, commit, path):
+        repo = ["-C", self._repo(url)]
+        if (url, commit) not in self.had:
+            self._ask([*repo, "fetch", "-q", "--depth", "1", "--no-tags", "--filter=blob:none", "o", commit], url)
+            self.had[(url, commit)] = True
+        if not self._ask([*repo, "ls-tree", commit, "--", path], url).startswith("100"):  # a file, not a link or folder
+            return None
+        size = self._ask([*repo, "cat-file", "-s", f"{commit}:{path}"], url).strip()  # this may fetch it
+        if not size.isdigit() or int(size) > BIGGEST:
+            raise Unknown(f"{clean(path, 80)} 太大")
+        try:
+            data = json.loads(self._ask([*repo, "cat-file", "blob", f"{commit}:{path}"], url))
+        except (ValueError, RecursionError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def plugin(self, source, ref, short):
+        """The Target of plugin `short` when the marketplace `source` is at ref (None: not pinned)."""
+        try:
+            url = git_url(source)
+            if url is None:
+                raise Unknown("這種來源查不了")
+            commit = self.commit(url, ref)
+            catalog = self.json_at(url, commit, ".claude-plugin/marketplace.json")
+            entries = catalog.get("plugins") if catalog else None
+            entry = next((e for e in entries if isinstance(e, dict) and e.get("name") == short), None) \
+                if isinstance(entries, list) else None
+            if entry is None:
+                raise Unknown(f"那個版本的目錄裡沒有 {clean(short, 60)}", True)
+            return self._entry(url, commit, catalog, entry)
+        except Unknown as e:
+            return Target(why=e.why, certain=e.certain)
+
+    def _entry(self, url, commit, catalog, entry):
+        src, why = entry.get("source"), floating_source(entry.get("source"))
+        if isinstance(src, str):
+            meta = catalog.get("metadata")
+            root = meta.get("pluginRoot") if isinstance(meta, dict) and not src.startswith("./") else None
+            folder = _inside(root if isinstance(root, str) else "", src)
+        elif isinstance(src, dict) and src.get("source") in ("url", "git", "github", "git-subdir"):
+            url = git_url(src.get("url") or src.get("repo"))
+            folder = _inside(src.get("path") if isinstance(src.get("path"), str) else "")
+            if url is None:
+                raise Unknown("外部來源的網址不收")
+            commit = self.commit(url, src.get("sha") or src.get("ref"))
+        else:
+            return Target(floating=why, why="這種來源不支援")
+        if folder is None:
+            raise Unknown("外掛的路徑跑出 repo")
+        try:
+            manifest = self.json_at(url, commit, posixpath.join(folder, ".claude-plugin/plugin.json")) or {}
+        except Unknown as e:
+            return Target(commit=commit, floating=why, why=e.why, certain=e.certain)
+        # plugin.json first: a catalog may name an older version than what is installed from the other repo
+        version = next((v for v in (manifest.get("version"), entry.get("version")) if isinstance(v, str) and v), commit[:12])
+        return Target(clean(version, 40), commit, why)
+
+
+def _inside(*parts):
+    """The parts joined as a path inside a repo ("" for its top), or None when it leaves it."""
+    path = posixpath.normpath(posixpath.join(".", *parts))
+    return None if path.startswith(("/", "../")) or path == ".." else "" if path == "." else path

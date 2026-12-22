@@ -140,7 +140,7 @@ class MoveTest(Base):
         before = self.refs()
         self.assertEqual(self.sync(), 1)  # not in [pins]: nobody guesses
         self.assertIn("不一致", self.text())
-        self.assertEqual((self.refs(), self.run_.calls), (before, []))
+        self.assertEqual((self.refs(), self.words()), (before, []))
         self.pins(my_plugins=OLD)
         self.assertEqual(self.sync(), 0, self.out)
         self.assertEqual((self.refs(), self.body()), ((OLD, OLD), "old"))
@@ -220,11 +220,11 @@ class MoveTest(Base):
         self.sync()
         self.pins(my_plugins="abc1234")
         self.assertEqual(self.sync(), 1)
-        self.assertEqual(self.run_.calls, [])
+        self.assertEqual(self.words(), [])
         self.cfg.path.write_text("pins = 1\n" + LIST)
         self.cfg = load_config(self.cfg.path, home=self.cfg.home, state_dir=self.cfg.state_dir)
         self.assertEqual(self.sync(profile=None), 1)
-        self.assertEqual(self.run_.calls, [])
+        self.assertEqual(self.words(), [])
 
 
 class TagTest(Base):
@@ -238,7 +238,7 @@ class TagTest(Base):
         self.assertEqual((self.refs(), self.body()), (("v1", "v1"), "old"))
         self.run_.calls.clear()
         self.assertEqual(self.sync(), 0)
-        self.assertFalse(self.run_.called(["git"]))  # only when it moves
+        self.assertFalse([1 for c in self.run_.calls if c["args"][0] == "git"])  # only when it moves
 
     def test_refused_before_anything_is_written(self):
         self.sync()
@@ -249,7 +249,7 @@ class TagTest(Base):
             self.pins(my_plugins="v1")
             self.assertEqual(self.sync(), 1)
             self.assertIn(word, self.text())
-            self.assertEqual(((self.work / "settings.json").read_bytes(), self.run_.called(["claude"])), (before, []))
+            self.assertEqual(((self.work / "settings.json").read_bytes(), [w for w in self.words() if not w.startswith("core")]), (before, []))
 
     def test_branch_that_got_in_another_way_blocks(self):
         self.pins(my_plugins="main")
@@ -371,7 +371,7 @@ class FailTest(Base):
             (self.work / "settings.json").write_text(text)
             if text == "{":
                 self.assertEqual(self.sync(), 1)
-                self.assertEqual(((self.work / "settings.json").read_text(), self.backups(), self.run_.calls), (text, [], []))
+                self.assertEqual(((self.work / "settings.json").read_text(), self.backups(), self.words()), (text, [], []))
 
     def test_other_profiles_go_on(self):
         self.fail(lambda a, d: cp(1, "", "boom") if d == self.work else None)
@@ -382,7 +382,7 @@ class FailTest(Base):
         self.work.chmod(0o500)
         self.addCleanup(self.work.chmod, 0o700)
         self.assertEqual(self.sync(), 1)
-        self.assertEqual((self.now(), self.run_.calls), (self.raw, []))
+        self.assertEqual((self.now(), self.words()), (self.raw, []))
 
     def test_cannot_put_back(self):
         def lock(a, d):
@@ -402,7 +402,7 @@ class UnpinTest(Base):
         for kw, word in (({"unpin": (M,)}, "[pins] 還有"), ({"unpin": ("gone",)}, "沒有 gone"), ({"unpin": (M,), "prune": True}, "--prune")):
             self.assertEqual(self.sync(**kw), 2)
             self.assertIn(word, self.text())
-            self.assertEqual(self.run_.calls, [])
+            self.assertEqual(self.words(), [])
         self.pins(my_plugins="abc1234")
         self.assertEqual(self.sync(unpin=(M,)), 2)
 
@@ -410,7 +410,7 @@ class UnpinTest(Base):
         self.sync()
         self.assertEqual(self.sync(unpin=(M,)), 0)
         self.assertIn("本來就沒鎖", self.text())
-        self.assertEqual(self.run_.calls, [])
+        self.assertEqual(self.words(), [])
 
     def test_only_that_marketplace(self):
         self.pins(my_plugins=OLD)
@@ -483,14 +483,14 @@ class OnlyTest(Base):
     def test_not_listed(self):
         self.assertEqual(self.sync(only=("x@y",)), 2)
         self.assertEqual(self.sync(only=("superpowers@claude-plugins-official",)), 2)
-        self.assertEqual(self.run_.calls, [])
+        self.assertEqual(self.words(), [])
         self.assertEqual(self.sync(profile=None, only=("superpowers@claude-plugins-official",)), 0)
         self.assertIn("清單沒有指定的 plugin", self.text())
 
     def test_not_together(self):
         for kw in ({"prune": True}, {"unpin": (M,)}):
             self.assertEqual(self.sync(only=(TOOLS,), **kw), 2)
-        self.assertEqual(self.run_.calls, [])
+        self.assertEqual(self.words(), [])
 
 
 class ScreenTest(Base):
@@ -516,7 +516,7 @@ class ScreenTest(Base):
         self.pins(my_plugins="abc1234")
         self.assertEqual(list(self.apply(Change("work", True, True, True)).failed), ["work"])
         apply_market(self.cfg, self.run_, self.out.append, lambda _p: "", M, [MarketChange("work", True, ())], source=REPO)
-        self.assertEqual(self.run_.calls, [])
+        self.assertEqual(self.words(), [])
 
     def test_add_marketplace(self):
         self.pins(my_plugins=OLD)
@@ -537,7 +537,7 @@ class ScreenTest(Base):
             self.out.clear()
             self.run_.calls.clear()
             action()
-            self.assertEqual(self.run_.called(["claude"]), [])
+            self.assertEqual(self.words(), [])
             self.assertIn("先跑 sampan plugins sync", self.text())
         self.sync()
         self.run_.calls.clear()

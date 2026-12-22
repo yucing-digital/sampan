@@ -326,7 +326,51 @@ def _diffs(profile, before, after):
     return diffs
 
 
-def _dry_run(cfg, state, plan, out):
+def _at(version, commit):
+    """A version for the screen, with the commit; a version that is the commit is written once."""
+    short = (commit or "?")[:7]
+    return short if commit and version == commit[:12] else f"{version}（{short}）"
+
+
+def _preview(cfg, state, plan, only, up, out):
+    """「目前 → 將會」, asked upstream. Returns (errors, plugins sync would leave alone)."""
+    errors, left = [], set()
+    decisions = {m: d for m, d, _used in plan.markets}
+    for m, d in decisions.items():
+        if d.move and d.ref and not d.kept and not is_commit(d.ref):
+            _commit, why, certain = up.tag(cfg.marketplaces[m], d.ref)
+            if certain:
+                errors.append(f"marketplace {m} 換不了：{why}")
+    for pid in plan.plugins:
+        m = _mkt(pid)
+        d = decisions[m]
+        t = up.plugin(cfg.marketplaces[m], d.ref, pid.split("@", 1)[0])
+        have, commit = state.installed.get(pid), state.commits.get(pid)
+        now = _at(have, commit) if have else "未裝"
+        lock = f" 🔒 鎖在 {pins.short(d.ref)}" if d.ref else ""
+        if d.ref and t.floating:
+            lock = f" ⚠ 鎖了也沒用：{t.floating}"
+            if pid not in only:
+                left.add(pid)
+                out(f"  {pid}：{now} → 不動{lock}（要裝或更新用 --only {pid}）")
+                if not have:
+                    errors.append(f"{pid} 不會裝：鎖了也沒用（要裝用 --only {pid}）")
+                continue
+        if not t.version:
+            out(f"  {pid}：{now} → 查不到（{t.why}）{lock}")
+            if t.certain:
+                errors.append(f"{pid}：{t.why}")
+            continue
+        about = "約 " if d.ref is None and claude_added(m, cfg.marketplaces[m]) else ""  # Claude has its own download of it
+        same = have == t.version
+        then = "不變" if same and commit == t.commit else about + _at(t.version, t.commit)
+        out(f"  {pid}：{now} → {then}{lock}" + (" ⚠ 版本號相同，Claude 可能不會換內容" if same and commit != t.commit else ""))
+    return errors, left
+
+
+def _dry_run(cfg, state, plan, only, up, out):
+    """Returns the errors a real sync is sure to have."""
+    errors, left = _preview(cfg, state, plan, only, up, out)
     for m, d, used in plan.markets:
         for c in market_commands(cfg, state, m, d, used):
             if d.move:
@@ -336,7 +380,9 @@ def _dry_run(cfg, state, plan, out):
             else:
                 out(f"  [dry-run] {shlex.join(c)}")
     for pid in plan.plugins:
-        out(f"  [dry-run] {shlex.join(plugin_command(state, pid))}")
+        if pid not in left:
+            out(f"  [dry-run] {shlex.join(plugin_command(state, pid))}")
+    return errors
 
 
 def cmd_sync(cfg, run, out, *, profile=None, dry_run=False, prune=False, unpin=(), only=()):
@@ -347,7 +393,11 @@ def cmd_sync(cfg, run, out, *, profile=None, dry_run=False, prune=False, unpin=(
     if why := _refusal(cfg, targets, unpin, only, prune):
         out(f"❌ {why}")
         return 1 if cfg.pins_error else 2
-    up = upstream.Upstream(run)
+    with upstream.Upstream(run) as up:
+        return _sync(cfg, run, out, targets, up, dry_run, prune, unpin, only)
+
+
+def _sync(cfg, run, out, targets, up, dry_run, prune, unpin, only):
     failures, changed = [], False
     for m in sorted((set(cfg.pins) | set(cfg.pin_problems)) - set(cfg.marketplaces)):
         out(f"⚠ [pins] 的 {m} 不在 [marketplaces]，不理它")
@@ -367,7 +417,7 @@ def cmd_sync(cfg, run, out, *, profile=None, dry_run=False, prune=False, unpin=(
             out(f"  ⚠ {w}")
         env = p.env(os.environ)
         if dry_run:
-            _dry_run(cfg, before, plan, out)
+            failures += [f"{p.name}：{e}" for e in _dry_run(cfg, before, plan, only, up, out)]
         else:
             claude = pin_move.claude_runner(cfg, p, run)
             errors, blocked, moved = _sync_markets(cfg, p, before, plan, claude, up, out)

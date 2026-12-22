@@ -212,9 +212,9 @@ class SyncCmdTest(unittest.TestCase):
         self.assertTrue([m for m in self.msgs if "要生效需整個重開" in m])
 
     def test_dry_run(self):
-        r = FakeRunner()
-        cmd_sync(self.cfg, r, self.msgs.append, dry_run=True)
-        self.assertEqual(r.calls, [])
+        r = FakeRunner(strict=True).on(["git"], cp(128, "", "offline"))
+        self.assertEqual(cmd_sync(self.cfg, r, self.msgs.append, dry_run=True), 0)
+        self.assertEqual({c["args"][0] for c in r.calls}, {"git"})
         self.assertTrue(any(m.strip().startswith("[dry-run] claude plugin") for m in self.msgs))
 
 
