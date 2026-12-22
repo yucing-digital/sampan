@@ -138,6 +138,10 @@ def apply_changes(cfg, run, out, pid, changes, *, new_source=None, stamp=now_sta
             if r.returncode != 0:
                 err = _err(c, r)
                 break
+            if ch.install is True and ch.add_marketplace and c[2:4] == ["marketplace", "add"]:
+                err = pins.behind(cfg, read_state(prof), mkt, prof) or None  # the add itself may have landed off the pin
+                if err:
+                    break
         if err:
             failed[ch.profile] = err
             out(f"❌ {ch.profile}：{err}")

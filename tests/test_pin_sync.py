@@ -531,6 +531,14 @@ class ScreenTest(Base):
         res = self.apply(Change("work", True, True, True))
         self.assertEqual((res.changed, self.words()[0], self.body()), (["work"], f"marketplace add {REPO}#{OLD}", "old"))
 
+    def test_install_stops_when_the_add_landed_on_a_branch(self):
+        self.pins(my_plugins="main")
+        from sampan import pins as pins_mod
+        with mock.patch.object(pins_mod, "off_ref", return_value="main 是分支，內容會變，不算鎖住；請改成 tag 或 commit"):
+            res = self.apply(Change("work", True, True, True))
+        self.assertEqual(res.failed.keys(), {"work"})
+        self.assertFalse([w for w in self.words() if w.startswith("install")])
+
     def test_install_before_the_sync_is_refused(self):
         self.sync()
         self.pins(my_plugins=OLD)
