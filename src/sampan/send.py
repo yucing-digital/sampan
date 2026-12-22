@@ -42,6 +42,7 @@ from .clock import fmt_local, now_iso, parse_iso
 from .codex_state import _is_codex, find_rollout
 from .codex_state import reply_to as codex_reply_to
 from .machine import registry_machine
+from .other_agents import other_agent
 from .procs import is_descendant, list_procs
 from .registry import RegistryError, load_rows, lock, write_rows
 from .screens import claude_input_state
@@ -176,7 +177,8 @@ class CallerUnsure(Exception):
 def lookup_caller(cfg, run, pid):
     """Who runs pid: the nearest claude / codex process at or above it, the tmux pane it runs in, and the registry row
     of that tmux session (same agent). No agent process → TERMINAL (a person); no pane, no row or a row of another
-    agent → an unregistered Caller; raises CallerUnsure when ps, tmux or the registry cannot be read."""
+    agent → an unregistered Caller, and so is an agent sampan does not run (other_agents: agy, gemini, copilot), wherever
+    it runs; raises CallerUnsure when ps, tmux or the registry cannot be read."""
     procs = list_procs(run)
     if not procs:
         raise CallerUnsure("讀不到行程表", "")
@@ -189,6 +191,8 @@ def lookup_caller(cfg, run, pid):
         if _is_codex(cur):
             agent_proc, agent = cur, "codex"
             break
+        if (other := other_agent(procs, cur)) is not None:
+            return Caller(None, "", other, None)
         cur = procs.get(cur.ppid)
     if agent_proc is None:
         return TERMINAL

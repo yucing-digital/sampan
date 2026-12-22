@@ -87,7 +87,7 @@ class ConfigTest(unittest.TestCase):
         self.assertFalse(cfg.profiles["alice"].disabled)
 
     def test_invalid_profile_keys(self):
-        for extra, msg in (('agent = "gemini"', "agent"), ("disabled = 1", "disabled"),
+        for extra, msg in (('agent = ""', "agent"), ("agent = 1", "agent"), ("disabled = 1", "disabled"),
                            ('agent = "codex"\ndefault = true', "default"),
                            ('agent = "codex"\nplugins = []', "plugins")):
             with self.assertRaisesRegex(ConfigError, msg):
@@ -96,6 +96,12 @@ class ConfigTest(unittest.TestCase):
             self.load(BASE.replace("default = true", "default = true\ndisabled = true"))
         with self.assertRaisesRegex(ConfigError, "default"):   # a Codex default does not count as the Claude default
             self.load('version = 1\n[profiles.cx]\nagent = "codex"\nconfig_dir = "~/cx"\n')
+
+    def test_a_profile_of_an_unknown_agent_is_kept_aside(self):
+        cfg = self.load(BASE + '[profiles.g]\nagent = "gemini"\nnew_key = 1\n[profiles.codex]\nagent = "other"\n')
+        self.assertEqual(cfg.foreign_profiles, {"g": "gemini", "codex": "other"})
+        self.assertFalse({"g", "codex"} & (set(cfg.all_profiles) | set(cfg.profiles)))
+        self.assertNotEqual(cfg.codex.profile, "codex")  # the filled-in Codex profile does not take a name in the file
 
     def test_load_profiles_and_paths(self):
         cfg = make_env(self.tmp)

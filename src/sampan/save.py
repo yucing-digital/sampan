@@ -6,7 +6,7 @@ from .fsutil import PRIVATE_FILE, private_dir, try_chmod
 from .machine import registry_machine
 from .observe import PROC_ROOT, agent_sessions, observe
 from .procs import list_procs
-from .registry import RegistryError, load_rows, lock, merge, write_rows
+from .registry import RegistryError, load_foreign, load_rows, lock, merge, write_rows
 from .tmux import Tmux, unreadable_message
 
 
@@ -60,6 +60,10 @@ def cmd_save(cfg, run, out, *, quiet=False, brief=False, dry_run=False, proc_roo
             return 1
         procs = list_procs(run)
         observed, warnings, _skipped = observe(cfg, run, panes, procs, proc_root)
+        held = {f.tmux: f for f in load_foreign(cfg.registry_path)}
+        for ob in [ob for ob in observed if ob.tmux in held]:  # the name belongs to a row this version must leave alone
+            warnings.append(f"{ob.tmux}：登記的 agent 是 {held[ob.tmux].agent}（這版不支援），裡面跑的 {ob.agent} 不登記，原來那一列不動")
+        observed = [ob for ob in observed if ob.tmux not in held]
         # there is an agent but it was not recorded (skipped because of several agents, undeterminable, Codex has no thread yet): keep the old row; the reason is already in warnings or is normal
         quiet_keep = agent_sessions(procs, panes) - {ob.tmux for ob in observed}
         now = now_iso()

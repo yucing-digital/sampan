@@ -100,6 +100,12 @@ def forget(conn, nonce):
     conn.execute("DELETE FROM inboxes WHERE nonce = ?", (nonce,))
 
 
+def forget_pid(conn, pid):
+    """Delete every row of process pid: it still runs, with the same start time, but no longer answers for a session
+    (mcp_reload.stand_in after a swap that failed; the row is the one the program before the exec wrote)."""
+    conn.execute("DELETE FROM inboxes WHERE pid = ?", (pid,))
+
+
 def _version_ok(v):
     try:
         return tuple(int(x) for x in (v or "").split(".")[:2]) >= MIN_VERSION

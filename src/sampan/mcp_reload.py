@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import select
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -100,6 +101,54 @@ def take_handover(environ, pid):
     told = data.get("told")
     return {"client": data.get("client") if isinstance(data.get("client"), str) else None,
             "told": told if isinstance(told, dict) else None, "from": str(data.get("from") or "")}
+
+
+def drop_heartbeat(state_dir, pid):
+    """Take back what the program before the exec said of this process: that it takes the inbox and knows the channel rules.
+    Same pid and start time, so nobody else can tell that it no longer does. Never raises. When the dispatches cannot be
+    opened the usual way (a failed upgrade may be why we are here), one plain DELETE in the database file."""
+    from . import dispatch, heartbeat, store
+    try:
+        with dispatch.transaction(state_dir, wait_s=10) as items:
+            heartbeat.forget_pid(items.conn, pid)
+        return
+    except Exception as e:  # noqa: BLE001
+        print(f"sampan mcp: 心跳刪不掉，改直接刪：{e!r}", file=sys.stderr, flush=True)
+    path = os.path.join(state_dir, store.DB_FILE)
+    if not os.path.exists(path):
+        return
+    try:
+        conn = sqlite3.connect(path, timeout=5.0)
+        try:
+            with conn:
+                heartbeat.forget_pid(conn, pid)
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        print(f"sampan mcp: 心跳還是刪不掉：{e!r}", file=sys.stderr, flush=True)
+
+
+def children(run, pid):
+    """The pids of pid's children, ended ones included (not the ps that looks): what the program before the exec started and
+    the new one knows nothing of. [] when ps fails."""
+    from .procs import list_procs
+    try:
+        return [p.pid for p in list_procs(run).values() if p.ppid == pid and p.comm not in ("ps", "(ps)")]
+    except Exception:  # noqa: BLE001  zombies are untidy, not a reason to stop
+        return []
+
+
+def reap(pids, *, waitpid=os.waitpid):
+    """Collect the ones of pids that have ended; returns the ones still running. Only by pid, never -1: that would take the
+    exit status of a child another thread is waiting for."""
+    left = []
+    for pid in pids:
+        try:
+            if waitpid(pid, os.WNOHANG)[0] == 0:
+                left.append(pid)
+        except OSError:  # not our child any more
+            pass
+    return left
 
 
 def stand_in(stdin, stdout, reason):

@@ -7,6 +7,10 @@ from pathlib import Path
 
 from .procs import is_uuid
 
+# The only variables a launch line may set: folders. The line is typed into a pane, so it is on the screen, in the shell's
+# history and in `ps`: a credential must never be on it (ARCHITECTURE, Invariants). A new agent's login goes into its folder.
+LINE_ENV = frozenset({"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GH_CONFIG_DIR"})
+
 
 def disabled_problem(cfg, name):
     """The refusal for opening a new session under a disabled Claude profile, None otherwise."""
@@ -67,6 +71,8 @@ def shell_command(argv, *, env_set, env_unset=(), cwd=None, prompt_file=None):
     """One-line command sent to the pane; paths and arguments go through shlex quote (safe for spaces and CJK).
     prompt_file: appended as the startup prompt, "$(cat '<file>')"; that fragment is added after the quoting
     (shlex would turn it into a literal string) and only the path inside it is quoted."""
+    if other := sorted(set(env_set) - LINE_ENV):
+        raise ValueError(f"啟動指令不能帶環境變數 {'、'.join(other)}（只能帶設定資料夾的位置）")
     parts = []
     if env_unset or env_set:
         parts = ["env", *[a for name in env_unset for a in ("-u", name)],

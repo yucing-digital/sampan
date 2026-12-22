@@ -15,7 +15,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import actionlog, dispatch, fsutil, resources, send_restore
+from . import actionlog, dispatch, fsutil, other_agents, resources, send_restore
 from . import procs as procs_mod
 from .codex_state import _is_codex, codex_pid_in_pane
 from .registry import RegistryError, load_rows
@@ -58,7 +58,7 @@ def short_lived(args):
 class Item:
     name: str  # tmux session name; "" for an agent outside tmux
     owner: str
-    kind: str  # claude | codex | outside | reserved | starting
+    kind: str  # claude | codex | antigravity | gemini | copilot | outside | reserved | starting
     pid: int = 0
 
 
@@ -116,6 +116,12 @@ def count(cfg, procs, panes, rows, reservations, phases, *, exclude=()):
         if pid is not None and pid in procs and _is_codex(procs[pid]) and _codex_interactive(procs[pid]):
             items.append(Item(q.session, owner_of(q.session), "codex", pid))
             seen.add(q.session)
+    # agents sampan does not run count too, beside whatever claude or codex the pane has (never in `seen` or running_names:
+    # they do not make a claude / codex that is starting under that name "up")
+    for p, agent in other_agents.sessions(procs):
+        pane = next((q for q in (panes or ()) if procs_mod.is_descendant(procs, p.pid, q.pane_pid)), None)
+        items.append(Item("", OTHERS, "outside", p.pid) if pane is None
+                     else Item(pane.session, owner_of(pane.session), agent, p.pid))
     skip = set(exclude)
     for kind, names in (("reserved", reservations), ("starting", phases)):
         for name in names:

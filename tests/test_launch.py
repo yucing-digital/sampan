@@ -8,7 +8,17 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from sampan.launch import claude_argv, cmd_claude, cmd_codex, codex_argv, launch_line, remote_control_on, shell_command
+from sampan import envstore
+from sampan.launch import (
+    LINE_ENV,
+    claude_argv,
+    cmd_claude,
+    cmd_codex,
+    codex_argv,
+    launch_line,
+    remote_control_on,
+    shell_command,
+)
 from tests.helpers import make_env
 
 A = "aaaaaaaa-0000-4000-8000-000000000001"
@@ -151,6 +161,20 @@ class LaunchTest(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertEqual(calls, [])
         self.assertEqual(lines, ["❌ Codex 已關閉（沒有使用中的 Codex profile）"])
+
+
+class NoCredentialOnTheLineTest(unittest.TestCase):
+    """The line is typed into a pane (the screen, the shell's history, ps): only the place of a config folder may be on it."""
+
+    def test_only_folder_variables_are_set(self):
+        for name in ("ANTHROPIC_API_KEY", "GH_TOKEN", "GEMINI_API_KEY", "SOME_PASSWORD", "PATH"):
+            with self.subTest(name), self.assertRaisesRegex(ValueError, name) as e:
+                shell_command(["claude"], env_set={name: "s3cret"})
+            self.assertNotIn("s3cret", str(e.exception))
+
+    def test_what_a_person_may_record_for_a_session_is_a_folder(self):
+        self.assertEqual(LINE_ENV, {"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GH_CONFIG_DIR"})
+        self.assertLessEqual(set(envstore.ALLOWED), LINE_ENV)
 
 
 class RemoteControlTest(unittest.TestCase):

@@ -104,8 +104,11 @@ def _check_path(file, p):
 
 
 def _registry_rows(state_dir):
+    """The registry rows, those of agents this version does not know included (only their name and id are used here): their
+    place in the tree must survive an edit."""
+    path = Path(state_dir) / "registry.json"
     try:
-        return registry.load_rows(Path(state_dir) / "registry.json")
+        return registry.load_rows(path) + [f for f in registry.load_foreign(path) if f.tmux and f.id]
     except registry.RegistryError as e:
         raise _unreadable(f"登記表讀不到（{e}）") from e
 

@@ -8,7 +8,7 @@ from .clock import fmt_local
 from .codex_state import find_rollout, rollout_context, rollout_last_time
 from .observe import live_by_pane, multi_agent_sessions
 from .procs import list_procs
-from .registry import RegistryError, load_rows
+from .registry import RegistryError, load_foreign, load_rows
 from .screens import at_trust_prompt
 from .textwidth import ljust
 from .tmux import Tmux, unreadable_message
@@ -29,6 +29,7 @@ class State(StrEnum):
     AGENT_MISMATCH = "agent_mismatch"
     PROFILE_MISMATCH = "profile_mismatch"
     MULTI = "multi"  # several agents in one tmux session: not managed
+    UNSUPPORTED = "unsupported"  # registered by a newer sampan for an agent this one does not know: shown, nothing else
     UNKNOWN = "unknown"  # tmux could not be read: do not claim "stopped"
 
 
@@ -42,6 +43,7 @@ LABELS = {
     State.AGENT_MISMATCH: "agent 不符",
     State.PROFILE_MISMATCH: "profile 不符",
     State.MULTI: "多個 agent（不管理）",
+    State.UNSUPPORTED: "這版不支援",
     State.UNKNOWN: "無法判斷",
 }
 
@@ -98,10 +100,11 @@ def status_rows(cfg, run, snapshot_fn=None, *, activity=True):
     """One StatusRow per registry row and live tmux session. activity False leaves last / tokens / context_window
     None and reads no transcript (status_rows_light: the dispatch paths, which never read them)."""
     rows = {r.tmux: r for r in load_rows(cfg.registry_path, codex_profile=cfg.codex.profile)}
+    foreign = {f.tmux: f for f in load_foreign(cfg.registry_path) if f.tmux and f.tmux not in rows}
     tmux = Tmux(run)
     panes = tmux.panes()
     if panes is None:
-        return _unreadable_rows(cfg, rows, unreadable_message(tmux.unreadable_reason), activity=activity)
+        return _unreadable_rows(cfg, rows, unreadable_message(tmux.unreadable_reason), foreign, activity=activity)
     procs = list_procs(run)
     found, _w = live_by_pane(cfg, run, panes, procs, snapshot_fn=snapshot_fn)
     multi = multi_agent_sessions(procs, panes, found)
@@ -111,7 +114,10 @@ def status_rows(cfg, run, snapshot_fn=None, *, activity=True):
             live_by_session.setdefault(p.session, found[p.pane_id])
     result = Rows()
     alive = {p.session for p in panes}
-    for name in sorted(set(rows) | alive):
+    for name in sorted(set(rows) | alive | set(foreign)):
+        if name in foreign:  # whatever runs in it: never a target of anything
+            result.append(_foreign_row(foreign[name], name in alive))
+            continue
         row, lc = rows.get(name), live_by_session.get(name)
         detail = ""
         trust = row is not None and lc is None and name not in multi and _at_trust_prompt(tmux, panes, name, row.agent)
@@ -163,11 +169,19 @@ def status_rows_light(cfg, run, snapshot_fn=None):
     return status_rows(cfg, run, snapshot_fn=snapshot_fn, activity=False)
 
 
-def _unreadable_rows(cfg, rows, warning, *, activity=True):
+def _foreign_row(f, tmux_alive):
+    return StatusRow(f.tmux, f.agent, f.profile or "-", f.session_id, State.UNSUPPORTED, tmux_alive=tmux_alive, id=f.id,
+                     registry=f.state, live="unknown")
+
+
+def _unreadable_rows(cfg, rows, warning, foreign=(), *, activity=True):
     """tmux unreadable: list only the registry rows, state always UNKNOWN (cannot tell) (retired stays as is); do not guess which are running."""
     result = Rows()
     result.warning = warning
-    for name in sorted(rows):
+    for name in sorted(set(rows) | set(foreign)):
+        if name in foreign:
+            result.append(_foreign_row(foreign[name], False))
+            continue
         row = rows[name]
         last, tokens, window = (_activity(cfg, row.agent, row.profile, row.session_id) if activity
                                 else (None, None, None))

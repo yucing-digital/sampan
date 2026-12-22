@@ -276,8 +276,12 @@ class StorageTest(unittest.TestCase):
         self.path.parent.mkdir(parents=True)
         self.path.write_text(json.dumps({"version": 2, "sessions": [
             {"tmux": "x", "agent": "gemini", "profile": "", "session_id": A, "cwd": "/c"}]}))
-        with self.assertRaisesRegex(RegistryError, "x"):
-            load_rows(self.path)
+        self.assertEqual(load_rows(self.path), [])  # an unknown name is another version's (tests/test_foreign_rows.py)
+        for agent in ("", " ", None, 3, ["claude"]):
+            self.path.write_text(json.dumps({"version": 2, "sessions": [
+                {"tmux": "x", "agent": agent, "profile": "", "session_id": A, "cwd": "/c"}]}))
+            with self.subTest(agent=agent), self.assertRaisesRegex(RegistryError, "x"):
+                load_rows(self.path)
 
     def test_rejects_non_int_pid(self):
         self.path.parent.mkdir(parents=True)

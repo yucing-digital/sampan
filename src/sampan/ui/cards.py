@@ -36,6 +36,7 @@ _STATE_STYLE = {
     State.STOPPED: "muted", State.RETIRED: "muted", State.NO_AGENT: "muted",
     State.AWAIT_TRUST: "warn", State.UNREGISTERED: "warn",
     State.AGENT_MISMATCH: "err", State.PROFILE_MISMATCH: "err", State.MULTI: "err", State.UNKNOWN: "err",
+    State.UNSUPPORTED: "muted",
 }
 
 

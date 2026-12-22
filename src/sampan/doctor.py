@@ -24,7 +24,7 @@ from .hook import hook_status
 from .observe import PROC_ROOT, SPLIT_HINT, live_by_pane, multi_agent_sessions
 from .plugins import read_state
 from .procs import claude_pids, list_procs
-from .registry import RegistryError, load_rows
+from .registry import RegistryError, load_foreign, load_rows
 from .status import LABELS, State, status_rows
 from .tmux import Tmux, unreadable_message
 
@@ -136,6 +136,18 @@ def _plugins(cfg):
                 out.append(Check("fail", f"{p.name}：{', '.join(sorted(names))} 指向同一個 repo {st.marketplaces[names[0]]}",
                                  "只留清單上的名稱"))
     return out or [Check("ok", "plugin 與 marketplace 設定符合清單")]
+
+
+def _foreign(cfg):
+    """Sessions and profiles of agents this version does not know (0.47): kept as they are, never started, sent to or stopped."""
+    out = []
+    if rows := load_foreign(cfg.registry_path):
+        out.append(Check("info", "登記表有這版不支援的 agent：" + "、".join(f"{f.tmux or f.id[:8]}（{f.agent}）" for f in rows),
+                         "多半是較新版 sampan 寫的；會照原樣保留，但不能啟動、送訊息或停止。sampan update"))
+    if cfg.foreign_profiles:
+        out.append(Check("info", "設定檔有這版不支援的 agent 的 profile：" + "、".join(f"{n}（{a}）" for n, a in cfg.foreign_profiles.items()),
+                         "拼錯了就改 config.toml 的 agent（claude 或 codex）；是較新版本的就照原樣留著"))
+    return out
 
 
 def _home_sessions(cfg, profile):
@@ -441,7 +453,7 @@ def _tree(cfg):
         rows = load_rows(cfg.registry_path, codex_profile=cfg.codex.profile)
     except RegistryError:
         rows = []  # the registry is reported elsewhere; what needs it is skipped
-    by_id = {r.id: r for r in rows if r.id}
+    by_id = {r.id: r for r in rows + load_foreign(cfg.registry_path) if r.id}
 
     def name(i):
         return by_id[i].tmux if i in by_id else i[:8]
@@ -642,7 +654,8 @@ def _env(cfg, run):
     except RegistryError:
         regs = None  # cannot tell which records are orphans: never say "delete" then
     out, in_use, profiles = [], False, set()
-    for sid in ids_:
+    foreign = {f.id for f in load_foreign(cfg.registry_path)}  # not orphans, and nothing this version starts
+    for sid in [i for i in ids_ if i not in foreign]:
         row = (regs or {}).get(sid)
         try:
             rec = envstore.load(cfg.state_dir, sid)
@@ -704,8 +717,9 @@ def _services(cfg):
     except RegistryError:
         return []  # reported by the registry check
     by_id = {r.id: r for r in rows if r.id}
+    foreign = {f.id for f in load_foreign(cfg.registry_path)}
     out = []
-    for i in items:
+    for i in [i for i in items if i["id"] not in foreign]:
         name, row = i["name"], by_id.get(i["id"])
         if row is None:
             out.append(Check("warn", f"服務 {name} 指向的 session 已不在登記表", f"sampan service remove {name}"))
@@ -747,7 +761,8 @@ def _ctx(cfg):
     except RegistryError:
         regs = {}
     roles = dict(c.roles)
-    gone = sorted(sid for sid in ents if regs and sid not in regs)
+    foreign = {f.id for f in load_foreign(cfg.registry_path)}
+    gone = sorted(sid for sid in ents if regs and sid not in regs and sid not in foreign)
     if gone:
         out.append(Check("info", f"ctx.json 有 {len(gone)} 個 session 已不在登記表：{'、'.join(i[:8] for i in gone)}",
                          "不影響送訊息；要清掉就在終端機對還在的 session 重設，或移走 state/ctx.json"))
@@ -1400,7 +1415,7 @@ def _ctx_alerts(cfg, now):
     if not (cfg.state_dir / ctxalerts.FILE).exists():
         return []
     try:
-        known = {r.id for r in load_rows(cfg.registry_path, codex_profile=cfg.codex.profile) if r.id} or None
+        known = {r.id for r in load_rows(cfg.registry_path, codex_profile=cfg.codex.profile) + load_foreign(cfg.registry_path) if r.id} or None
     except RegistryError:
         known = None
     recent, orphans, problem, newer = ctxalerts.report(cfg.state_dir, now, known)
@@ -1443,6 +1458,7 @@ def run_checks(cfg, run, *, now, uid, sampan_path=None, proc_root=PROC_ROOT, whi
         latest_fn = latest_fn or ((lambda: probe[0]) if private else (lambda: update_mod.check(cfg.state_dir, run=asker)[0]))
     return (_version(current, latest_fn) + _source(cfg, run, probe, env, run) + _deps(cfg, which, env, platform) + _claude_versions(cfg, run) + _profile_dirs(cfg) + _owners(cfg, uid) + _plugins(cfg) + _auth(cfg, run, offline) + _two_logins(cfg, run, platform) + _stale(cfg, run)
             + _hooks(cfg) + _statusline(cfg, now) + _codex(cfg) + _codex_registered(cfg, run) + _codex_daemon(cfg, run, daemon_fn) + _mcp(cfg) + _detach_key(cfg, run) + _tmux_conf(cfg, run) + _multi_agent(cfg, run, proc_root) + _action_log(cfg) + _data_format(cfg)
+            + _foreign(cfg)
             + _profile_mismatch(cfg, run, rows_fn)
             + _lifecycle(cfg, run, rows_fn)
             + _limits(cfg, run, offline)

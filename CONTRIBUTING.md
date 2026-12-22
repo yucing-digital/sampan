@@ -17,7 +17,7 @@ Issues and pull requests are welcome. Write in English or Traditional Chinese (z
 uv run python -m unittest discover -s tests -t .
 ```
 
-**Tests must never touch a real tmux server, `claude`, `codex`, `launchctl` or `uv`.** `tests/guard.py` blocks them
+**Tests must never touch a real tmux server, `claude`, `codex`, `launchctl`, `uv`, `gh` or another agent.** `tests/guard.py` blocks them
 (and `tests/test_isolation.py` checks it); use `FakeRunner` from `tests/fakes.py` and temporary directories. Anything that
 needs a real tmux must use a private socket (`tmux -L <name>`) and be run by hand, never in the suite.
 

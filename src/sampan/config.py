@@ -247,6 +247,7 @@ class Config:
     wake: WakeCfg = WakeCfg()
     ctx: CtxCfg = CtxCfg()
     definitions: DefinitionsCfg = DefinitionsCfg()
+    foreign_profiles: dict = field(default_factory=dict)  # {name: agent} of profiles of agents this sampan does not know (0.47)
     update_repo: str | None = None  # [update] repo in its normal form; None when the file does not set one (the default source)
 
     @property
@@ -328,12 +329,15 @@ def load_config(path, *, home=None, state_dir=None):
             raise ConfigError(f"marketplace {name}：網址裡有帳號或 token，請改成 {strip_credentials(src)}"
                               "（認證交給 git 的 credential helper，不要寫在設定檔）")
 
-    all_profiles = {}
+    all_profiles, foreign_profiles = {}, {}
     for name, p in table(data.get("profiles", {}), "[profiles]").items():
         p = table(p, f"[profiles.{name}]")
+        agent = p.get("agent", "claude")
+        if isinstance(agent, str) and agent.strip() and agent not in ("claude", "codex"):
+            foreign_profiles[name] = agent  # a newer sampan's: not checked, not used, and left in the file as it is
+            continue
         if not isinstance(p.get("config_dir"), str) or not p["config_dir"]:
             raise ConfigError(f"profile {name}：缺少 config_dir（要寫成字串路徑）")
-        agent = p.get("agent", "claude")
         if agent not in ("claude", "codex"):
             raise ConfigError(f"profile {name}：agent 要是 \"claude\" 或 \"codex\"，目前是 {agent!r}")
         disabled = p.get("disabled", False)
@@ -379,7 +383,7 @@ def load_config(path, *, home=None, state_dir=None):
                       and bool(codex.get("enabled", True)))
     if implicit_codex:
         cname, n = "codex", 0
-        while cname in all_profiles:
+        while cname in all_profiles or cname in foreign_profiles:
             n += 1
             cname = f"codex-{n}"
         all_profiles[cname] = Profile(cname, codex_home, "", (), False, codex_home / ".claude.json", "codex")
@@ -438,6 +442,7 @@ def load_config(path, *, home=None, state_dir=None):
         state_dir=Path(state_dir) if state_dir else path.parent / "state",
         path=path,
         all_profiles=all_profiles,
+        foreign_profiles=foreign_profiles,
         implicit_codex=implicit_codex,
         codex_auto_start=codex_auto_start,
         detach_key=detach_key,
@@ -675,7 +680,7 @@ def _load_notify(raw, table):
 
 # ---------- 0.38: a running daemon (sampan connect, mcp serve) picks up a changed config.toml ----------
 
-RELOADED = ("mcp_reload", "mcp_reload_profiles", "profiles", "all_profiles", "implicit_codex", "codex", "notify", "limits", "wake", "tree", "ctx")
+RELOADED = ("mcp_reload", "mcp_reload_profiles", "profiles", "all_profiles", "foreign_profiles", "implicit_codex", "codex", "notify", "limits", "wake", "tree", "ctx")
 SETTLE_S = 2  # a file changed less than this long ago may still be being written: it is read on a later call
 RELOAD_STATE = "connect-config.json"
 

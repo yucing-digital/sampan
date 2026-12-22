@@ -796,8 +796,10 @@ def _set_repo_cmd(url):
 
 def _serve_swapped(args):
     """`mcp serve` right after it swapped to this version (0.46): the client is connected already, so whatever keeps it from
-    serving is answered on the connection instead of ending it."""
-    from . import mcp_reload
+    serving is answered on the connection instead of ending it. Only that: once the server has begun to read requests, an
+    error is an ordinary crash (it ends the process, as in one that never swapped), not "could not start"."""
+    from . import mcp_reload, runner
+    args.handover["children"] = mcp_reload.children(runner.no_stdin(runner.run), os.getpid())  # before we start any that stays
     try:
         rc = _dispatch(load_config(paths.config_path(), state_dir=paths.state_dir()), args)
         if rc == 0:
@@ -806,7 +808,10 @@ def _serve_swapped(args):
     except KeyboardInterrupt:
         return 130
     except Exception as e:  # noqa: BLE001  a broken config, a bug in the new version: say it, keep the connection
+        if args.handover.get("serving"):
+            raise
         reason = f"{type(e).__name__}: {e}"
+    mcp_reload.drop_heartbeat(paths.state_dir(), os.getpid())
     return mcp_reload.stand_in(sys.stdin, sys.stdout, reason)
 
 
@@ -1033,15 +1038,19 @@ def _resolve_refs(cfg, refs, out):
     matches nothing is passed on as typed (the command says its own "not found", and may know unregistered tmux
     sessions); an ambiguous one prints why and gives None. A registry that cannot be read passes everything on."""
     from . import ids
-    from .registry import RegistryError, load_rows
+    from .registry import RegistryError, load_foreign, load_rows
     try:
         rows = load_rows(cfg.registry_path, codex_profile=cfg.codex.profile)
     except RegistryError:
         return list(refs)
+    foreign = load_foreign(cfg.registry_path)
     names = []
     for ref in refs:
         r = ids.resolve(rows, ref)
         if isinstance(r, str):
+            if foreign and not isinstance(held := ids.resolve(foreign, ref), str):
+                out(f"❌ {held.refusal()}")
+                return None
             if not r.startswith("找不到"):
                 out(f"❌ {r}")
                 return None
@@ -1321,7 +1330,8 @@ def _dispatch(cfg, args):
         run = no_stdin(run)  # a child must never read the JSON-RPC stream on our stdin
         ppid = os.getppid()
         caller = mcp_server.identify_caller(cfg, run, ppid)
-        parent_agent = mcp_server.parent_is_agent(run, ppid)  # once: our parent does not change
+        parent_agent = mcp_server.ParentCheck(run, ppid)
+        parent_agent()  # now, while the parent is surely there; asked again later only if ps could not say
         from . import mcp_reload
         proto = sys.stdout
         sys.stdout = sys.stderr  # stdout carries only protocol messages: anything printed by accident goes to stderr

@@ -45,6 +45,23 @@ class Row:
 
 
 @dataclass(frozen=True)
+class Foreign:
+    """A row of an agent this sampan does not know (a newer one wrote it, 0.47). It is not a Row: load_rows leaves it out, so
+    nothing that starts, sends to, stops, renames or removes a session can reach it; write_rows writes `raw` back as it was."""
+    tmux: str
+    agent: str
+    id: str
+    state: str
+    profile: str
+    session_id: str
+    raw: dict = field(compare=False, default_factory=dict)
+
+    def refusal(self):
+        return (f"{self.tmux} 的 agent 是 {self.agent}，這版 sampan 不支援（多半是較新版寫的）：不能啟動、送訊息、停止或修改；"
+                "登記表會照原樣保留。請升級 sampan")
+
+
+@dataclass(frozen=True)
 class Observed:
     tmux: str
     agent: str
@@ -161,7 +178,34 @@ def shown_keys(keys):
     return "、".join(ascii(k)[:60] for k in keys[:5]) + ("…" if len(keys) > 5 else "")
 
 
+def _is_foreign(s):
+    """Whether a file row is of an agent this sampan does not know. An agent that is no name at all is a broken file, not this."""
+    return isinstance(s, dict) and isinstance(s.get("agent"), str) and s["agent"].strip() != "" and s["agent"] not in AGENTS
+
+
+def _foreign_raw(path):
+    """The rows of unknown agents in the file at path, as they are ([] when it cannot be read: load_rows says why)."""
+    try:
+        return [s for s in json.loads(Path(path).read_text())["sessions"] if _is_foreign(s)]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def load_foreign(path):
+    """The rows of unknown agents (Foreign), for showing them and for not taking what is theirs for a leftover. Never raises."""
+    def text(s, key):
+        return s[key] if isinstance(s.get(key), str) else ""
+    return [Foreign(text(s, "tmux"), s["agent"], text(s, "id"), text(s, "state") if s.get("state") in STATES else "active",
+                    text(s, "profile"), text(s, "session_id"), s) for s in _foreign_raw(path)]
+
+
+def foreign_named(path, name):
+    """The Foreign row of session `name`, or None."""
+    return next((f for f in load_foreign(path) if f.tmux and f.tmux == name), None)
+
+
 def load_rows(path, *, codex_profile=""):
+    """The rows of the agents this sampan runs; rows of other agents are left out (load_foreign)."""
     path = Path(path)
     if not path.exists():
         return []
@@ -171,7 +215,7 @@ def load_rows(path, *, codex_profile=""):
         if version not in READABLE:
             help_ = NEWER_HELP if type(version) is int and version > max(READABLE) else "不會覆蓋它；請從 state/history/ 挑一份還原。"
             raise RegistryError(f"{path} 是未知的版本 {version!r}（只認得 1、2、3）。{help_}")
-        rows = [_row(s) for s in data["sessions"]]
+        rows = [_row(s) for s in data["sessions"] if not _is_foreign(s)]
     except (OSError, ValueError, KeyError, TypeError) as e:
         raise RegistryError(f"{path} 無法解析（{e}）。不會覆蓋它；請從 state/history/ 挑一份還原。") from e
     for r in rows:
@@ -179,7 +223,7 @@ def load_rows(path, *, codex_profile=""):
             r.profile = codex_profile
         if r.state not in STATES:
             raise RegistryError(f"{path}：{r.tmux} 的 state 是 {r.state!r}，只能是 {STATES}")
-        if r.agent not in AGENTS:
+        if r.agent not in AGENTS:  # an unknown name was left out above: this one is empty or no text
             raise RegistryError(f"{path}：{r.tmux} 的 agent 是 {r.agent!r}，只能是 {AGENTS}")
         if not isinstance(r.session_id, str):
             raise RegistryError(f"{path}：{r.tmux} 的 session_id 是 {r.session_id!r}，必須是字串")
@@ -241,13 +285,21 @@ def load_machine(path):
 
 
 def write_rows(path, rows, now, history_dir, keep=20, *, machine=""):
+    """Replace the registry with rows, plus the rows of unknown agents now in the file, as they are. A row that takes the
+    session name of one of those is refused (RegistryError, nothing written): the callers check the name first."""
     path = Path(path)
+    foreign = _foreign_raw(path)
+    held = {s["tmux"] for s in foreign if isinstance(s.get("tmux"), str)}
+    if clash := next((r.tmux for r in rows if r.tmux in held), None):
+        raise RegistryError(f"{path}：{clash} 是這版不支援的 agent 的 session，不能用同一個名稱登記。沒有寫入")
     for r in rows:
         if not r.id:
             r.id = ids.new_id()
     history_dir = Path(history_dir)
     private_dir(path.parent)
     sessions = [_file_row(r) for r in rows]
+    if foreign:
+        sessions = sorted(sessions + foreign, key=lambda s: str(s.get("tmux")))
     header = _unknown_header(path)
     if path.exists() and not _only_volatile_changes(path, sessions):
         private_dir(history_dir)

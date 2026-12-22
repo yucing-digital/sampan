@@ -19,7 +19,19 @@ from .machine import registry_machine
 from .observe import PROC_ROOT, SPLIT_HINT, agent_panes, live_by_pane, multi_agent_sessions
 from .procs import codex_resume_id, descendant_claude, is_descendant, list_procs
 from .prompts import ANSWERED, ATTACH, SKIP, Relay
-from .registry import STATES, RegistryError, Row, display_name, id_problem, load_rows, lock, set_state, write_rows
+from .registry import (
+    STATES,
+    RegistryError,
+    Row,
+    display_name,
+    foreign_named,
+    id_problem,
+    load_foreign,
+    load_rows,
+    lock,
+    set_state,
+    write_rows,
+)
 from .screens import (
     ANSI_RE,
     CLAUDE_TRUST_OPTION,
@@ -255,6 +267,8 @@ def check_new(cfg, run, name, target, cwd, *, limit=False):
         return f"目錄不能含換行或控制字元：{cwd!r}"
     if Tmux(run).has_session(name):
         return f"tmux session {name} 已存在"
+    if (held := foreign_named(cfg.registry_path, name)) is not None:
+        return held.refusal() + "，或換一個名字"
     try:
         taken = next((r for r in load_rows(cfg.registry_path, codex_profile=cfg.codex.profile) if r.tmux == name), None)
     except RegistryError:
@@ -771,6 +785,9 @@ def cmd_rename(cfg, run, out, old, new):
         rows = _load(cfg, out)
         if rows is None:
             return 2
+        if held := foreign_named(cfg.registry_path, old) or foreign_named(cfg.registry_path, new):
+            out(f"❌ {held.refusal()}")
+            return 2
         row = next((r for r in rows if r.tmux == old), None)
         live = tmux.has_session(old)
         if row is None and not live:
@@ -873,6 +890,16 @@ def cmd_stop(cfg, run, out, *, names=(), profile=None, force=False, dry_run=Fals
         return 2
     for line in save_lines:
         out(line)
+    held = []
+    foreign = {f.tmux: f for f in load_foreign(cfg.registry_path)}  # sessions of agents this version does not run: no key goes in
+    if names:
+        for n in [n for n in dict.fromkeys(names) if n in foreign]:
+            out(f"❌ {foreign[n].refusal()}")
+        held = [n for n in names if n in foreign]
+        names = tuple(n for n in names if n not in foreign)
+        if not names:
+            return 2
+    panes = [p for p in panes if p.session not in foreign]
     missing = [n for n in dict.fromkeys(names) if n not in {p.session for p in panes}]
     for n in missing:
         out(f"❌ 找不到 session：{n}（tmux 裡沒有：沒在跑，或名稱打錯）")
@@ -1045,7 +1072,7 @@ def cmd_stop(cfg, run, out, *, names=(), profile=None, force=False, dry_run=Fals
             out(f"  ⌛ {pane.session}：{timeout} 秒內沒結束{'' if force else '，可加 --force'}")
     for s in skipped_self:
         out(f"  ↷ {s}：這是執行 sampan 的 pane（自己），跳過；完整關機請在一般終端機執行")
-    return 1 if busy or unknown or timed_out or worktrees or blind or multi_hit or drafts or stayed or dialog_open or dialog_maybe or unreadable or dialog_dry else 0
+    return 1 if held or busy or unknown or timed_out or worktrees or blind or multi_hit or drafts or stayed or dialog_open or dialog_maybe or unreadable or dialog_dry else 0
 
 
 def in_worktree(agent, cwd):

@@ -12,7 +12,7 @@ import sys
 
 from . import actionlog, clock, ids, tree, treeenable, update
 from .config import OWNER_NAME_RE
-from .registry import RegistryError, load_rows
+from .registry import RegistryError, load_foreign, load_rows
 from .send import CallerUnsure, caller_kind, lookup_caller
 from .tree import TreeError, effective_owner, same_owner
 
@@ -500,6 +500,7 @@ def _prune(cfg, out, rows, dry_run, runtime, ask, now, context):
     if tr is None:
         _log(cfg, f"{head} 結果=拒絕：tree.json 讀不出 {context}")
         return 2
+    rows = rows + load_foreign(cfg.registry_path)  # a session of an agent this version does not know is no orphan
     orphans, dangling = prune_plan(cfg, rows, tr)
     by_id = {r.id for r in rows if r.id}
     rt_orphans, rt_broken = [], ""
@@ -528,7 +529,7 @@ def _prune(cfg, out, rows, dry_run, runtime, ask, now, context):
         fresh = load_rows(cfg.registry_path, codex_profile=cfg.codex.profile)
         if not fresh:
             raise _Refused("登記表是空的，不清")
-        now_orphans, now_dangling = prune_plan(cfg, fresh, t)
+        now_orphans, now_dangling = prune_plan(cfg, fresh + load_foreign(cfg.registry_path), t)
         for i in now_orphans:
             del t.entries[i]
         for i in now_dangling:

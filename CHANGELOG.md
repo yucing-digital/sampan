@@ -5,6 +5,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+- **Antigravity CLI (`agy`), Gemini CLI and Copilot CLI are agents, not a person at a terminal.** A person-only command (`stop`, `restore`, `restart`, …) one of them ran from its shell was let through, and `[mcp] confirm` did not hold for its `sampan send`. Now they are refused like Claude and Codex. A person in the built-in terminal of VS Code, Cursor or the Antigravity desktop app is still a person (`docs/en/reference.md`, "Who counts as an agent", also for what this does not catch).
+- A launch line may set only `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GH_CONFIG_DIR`; anything else is refused, so a credential cannot end up on the screen or in `ps`.
+
+### Added
+- **A registry row or a profile of an agent this version does not know no longer makes the whole file unreadable.** It is shown (「這版不支援」), written back as it was, and cannot be started, sent to, stopped, renamed or forgotten. This version cannot create one.
+- The session count (`[limits]`) includes Antigravity CLI, Gemini CLI and Copilot CLI.
+
+### Fixed
+- `sampan mcp serve` no longer refuses the acting tools for good when `ps` failed once at startup: it asks again at the next call, and says so instead of suggesting `confirm = false`.
+- After a swap to a new program that could not start (0.46), the old heartbeat is removed, so senders and channels no longer count on that inbox. A crash long after the start is no longer reported as "could not start", and one bad request no longer ends the server.
+- A swap no longer waits for a finished message whose stopped sender is still owed a notice, and child processes left by the program before the swap are collected.
+
 ## [0.46.0] - 2026-12-22
 
 **Upgrading**: nothing to do first, and nothing changes until `[mcp] reload = true` is set. The registry is unchanged; `TREE_RULES` is unchanged. A `mcp serve` that started before 0.46 still has to be reconnected once to get this (the 0.45 list names them). **Downgrade**: 0.45 and older ignore `reload` and `reload_profiles` and keep their processes as they were.

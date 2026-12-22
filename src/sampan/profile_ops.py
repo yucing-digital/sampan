@@ -166,6 +166,8 @@ def cmd_profile_list(cfg, run, out, *, env=None, now=None):
         out(f"⚠ {rows.warning}；執行中數字不準")
     for pr in profile_rows(cfg, run, rows, env=env):
         out(_line(cfg, pr, usage.usage_text(_usage(cfg, cfg.all_profiles[pr.name]), now)))
+    for name, agent in cfg.foreign_profiles.items():
+        out(f"{name}　{agent}　這版 sampan 不支援這種 agent（設定檔照原樣保留）")
     return 0
 
 
@@ -192,7 +194,7 @@ def cmd_profile_rename(cfg, run, out, old, new, *, proc_root=PROC_ROOT):
     if old not in cfg.all_profiles:
         out(f"❌ 沒有 profile {old}")
         return 1
-    if new in cfg.all_profiles:
+    if new in cfg.all_profiles or new in cfg.foreign_profiles:
         out(f"❌ 已經有 profile {new}")
         return 1
     agent = cfg.all_profiles[old].agent

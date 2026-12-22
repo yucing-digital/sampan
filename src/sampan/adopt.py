@@ -29,7 +29,7 @@ from .codex_state import (
 from .hook import read_hook_records
 from .observe import PROC_ROOT, profile_for_dir
 from .procs import claude_pids, list_procs, proc_env
-from .registry import Row, id_problem
+from .registry import Row, id_problem, load_foreign
 from .restore import _is_agent, _observe, _watch, text_picker
 from .session_run import EXIT_TEXT, _alive, _load, _register, name_problem
 from .status import _parse_ts
@@ -268,7 +268,7 @@ def default_name(cwd, taken):
 def _taken(cfg, run, out, extra):
     rows = _load(cfg, out) or []
     # when tmux is unreadable cmd_adopt already stopped at the start (outside_agents returns None); this only picks a name to avoid clashes, and if it really collides new-session fails
-    return {p.session for p in Tmux(run).panes() or []} | {r.tmux for r in rows} | set(extra)
+    return {p.session for p in Tmux(run).panes() or []} | {r.tmux for r in rows} | {f.tmux for f in load_foreign(cfg.registry_path)} | set(extra)
 
 
 def _name_problem(name, taken):

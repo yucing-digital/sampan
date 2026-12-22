@@ -9,11 +9,13 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from sampan import dispatch, mcp_reload, mcp_server
+from sampan import dispatch, heartbeat, mcp_reload, mcp_server
 from sampan.send import Caller
+from tests.fakes import FakeRunner, cp, ps_line
 from tests.helpers import make_env
 from tests.test_mcp_server import init, req
 
@@ -349,6 +351,74 @@ class StandInTest(unittest.TestCase):
         self.check(*self.main(load_config=mock.Mock(), _dispatch=mock.Mock(side_effect=RuntimeError("bug"))), "bug")
 
 
+    def test_an_error_after_the_server_began_to_serve_is_a_crash_not_a_failed_start(self):
+        def serving(_cfg, args):
+            args.handover["serving"] = True
+            raise RuntimeError("later")
+        with self.assertRaisesRegex(RuntimeError, "later"):
+            self.main(load_config=mock.Mock(), _dispatch=serving)
+
+    def test_serve_marks_the_handover_when_it_begins_to_read(self):
+        hand = {"client": "claude-code", "told": {}, "from": "0.46.0"}
+        seen = []
+
+        class In:
+            def readline(self):
+                seen.append(hand.get("serving"))
+                return ""
+        cfg = make_env(Path(tempfile.mkdtemp()))
+        s = mcp_server.Server(cfg, mock.MagicMock(), In(), mock.MagicMock(), caller=CALLER, parent_agent=True, handover=hand)
+        s.serve(None)
+        self.assertEqual(seen, [True])
+
+    def test_the_old_heartbeat_goes_so_nobody_counts_on_this_inbox(self):
+        cfg = make_env(Path(tempfile.mkdtemp()))
+        now = datetime.now(timezone.utc)
+        start_of = lambda pid: "2026-12-22T10:00:00"  # noqa: E731  same pid, same start time after the exec
+
+        def beats():
+            with dispatch.transaction(cfg.state_dir) as items:
+                return [heartbeat.valid(items.conn, session_id=sid, now=now, start_of=start_of, alive=lambda *_: None, **kw) is not None
+                        for sid, kw in (("id-a", {}), ("id-a", {"channel": True}), ("id-a", {"local": True}), ("id-z", {}))]
+
+        def write():
+            with dispatch.transaction(cfg.state_dir) as items:
+                for sid, pid in (("id-a", os.getpid()), ("id-z", 77)):
+                    heartbeat.beat(items.conn, session_id=sid, agent="claude", conversation="c", nonce=sid, pid=pid,
+                                   started="2026-12-22T10:00:00", version=heartbeat.version_string("0.46.0", "0.46.0"), now=now)
+        write()
+        self.assertEqual(beats(), [True] * 4)
+        with mock.patch("sampan.cli.paths.state_dir", return_value=cfg.state_dir):
+            rc, _ = self.main(load_config=mock.Mock(side_effect=RuntimeError("x")))
+        self.assertEqual(rc, 2)
+        self.assertEqual(beats(), [False, False, False, True])  # mail, channel and local channel alike; others untouched
+        write()  # the usual way in fails (what stopped the start may stop it too): deleted all the same
+        with mock.patch("sampan.dispatch.transaction", side_effect=dispatch.DispatchError("x")), mock.patch("sys.stderr"):
+            mcp_reload.drop_heartbeat(cfg.state_dir, os.getpid())
+        self.assertEqual(beats(), [False, False, False, True])
+        with mock.patch("sys.stderr"):
+            mcp_reload.drop_heartbeat(tempfile.mkdtemp() + "/none", 1)  # nothing there: no error
+
+    def test_children_of_the_program_before_are_collected(self):
+        proc = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+        self.addCleanup(proc.stdin.close)
+        me = os.getpid()
+        run = FakeRunner(strict=True).on(["ps", "-A"], cp(out="\n".join([ps_line(me, 1, "python3", "x"), ps_line(proc.pid, me, "python3", "helper"),
+                                                                       ps_line(9, me, "ps", "ps -A"), ps_line(10, 1, "zsh", "zsh")]) + "\n"))
+        pids = mcp_reload.children(run, me)
+        self.assertEqual(pids, [proc.pid])
+        self.assertEqual(mcp_reload.reap(pids), [proc.pid])  # still running: left alone, looked at again
+        proc.stdin.close()
+        end = time.time() + 10
+        while pids and time.time() < end:
+            pids = mcp_reload.reap(pids)
+            time.sleep(0.02)
+        self.assertEqual(pids, [])
+        proc.returncode = 0  # collected above
+        self.assertEqual(mcp_reload.reap([proc.pid]), [])  # not ours any more
+        self.assertEqual(mcp_reload.children(FakeRunner().on(["ps", "-A"], cp(1)), me), [])
+
+
 class ServerSideTest(unittest.TestCase):
     """The server's half: the marks, the refusal of a tool the old list did not mark, the notice after a swap."""
 
@@ -423,6 +493,14 @@ class ServerSideTest(unittest.TestCase):
                 mock.patch("sampan.mcp_server.send.pending", return_value=["d1", "d2"]), \
                 mock.patch("sampan.mcp_server.send.needs_settling", return_value=False):
             self.assertTrue(s.mail_busy())
+        for state, me_from, busy in (("done", False, False), ("failed", False, False), ("done", True, True), ("queued", False, True)):
+            # a finished one whose sender (stopped, say) is still owed the notice is the sender's business, not the receiver's
+            d = mock.MagicMock(id="d3", state=state, from_kind="session", from_name="a" if me_from else "q",
+                               from_id="id-a" if me_from else "id-q", to_id="id-q" if me_from else "id-a", to_name="q" if me_from else "a")
+            with self.subTest(state=state, me_from=me_from), mock.patch("sampan.mcp_server.dispatch.load", return_value=[d]), \
+                    mock.patch("sampan.mcp_server.send.pending", return_value=["d3"]), \
+                    mock.patch("sampan.mcp_server.send.needs_settling", return_value=False):
+                self.assertIs(s.mail_busy(), busy)
         with mock.patch("sampan.mcp_server.dispatch.load", side_effect=dispatch.DispatchError("x")):
             self.assertTrue(s.mail_busy())  # unreadable: busy
         s.mine = {"dX"}

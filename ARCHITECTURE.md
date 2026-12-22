@@ -14,6 +14,7 @@ What does not happen: nothing in detection, the registry or the leaf modules imp
 1. **Detection** (read-only; turns the outside world into plain data)
    - `resources.py` (the machine's memory, swap, load: one sampler `snapshot`, one `classify` that decides the red memory light; `resources.json` keeps the previous reading), `tmux.py` (panes), `procs.py` (process tree, environments), `observe.py` (one consistent snapshot of both),
      `claude_state.py` / `codex_state.py` (which conversation a process is in; context use; last activity), `codex_subagent.py` (which Codex threads are review subagents and who their parent is; the heal `sampan save` applies),
+     `other_agents.py` (0.47: is this process Antigravity CLI, Gemini CLI or Copilot CLI; for `lookup_caller` and the session count only),
      `screens.py` (every Claude / Codex screen marker and prompt parser lives here and only here),
      `status.py` (the `State` enum and `StatusRow` shown to the user).
 2. **Registry** (the only durable state)
@@ -45,6 +46,8 @@ The hub (`hub/`, the `sampan hub` side on a hub host): `core.py` (machines, enve
   path is exactly the destination, and delivering a dispatch the user sent (`sampan send` from a terminal) or approved through the agent's own
   permission prompt (the MCP tools), together with its completion notice, and the one-line doorbell for a dispatch already approved — and only into an empty prompt. A dispatch sent with restore (the user's own flag, or the MCP parameter approved through the agent's permission prompt) may also start its stopped target's agent with the launch line of `restore` and run the Remote Control reset after it (never a trust prompt answer, never more than 2 targets at once, never a retired one). With `profile` it first changes the registry row to that profile and moves the transcript (`session_run.rehome_stopped`, the part of `switch` for a stopped session), only for a stopped, active Claude session. A prompt that cannot be read gets no keys.
 - A `sampan mcp serve` swaps itself to new code (0.46) only on its main thread, between two requests, with no tool call, no watcher round, no unread input and no live message of its session, only for Claude Code and only to a newer version whose `reload-check` passed; a failure before the exec leaves it running, and the new process takes a handover only if it names its own pid.
+- A command under an agent is never a person's: `lookup_caller` knows Claude, Codex and, by name only, Antigravity CLI, Gemini CLI and Copilot CLI (`other_agents.py`, which also says why the Antigravity desktop app's terminal counts as a person). `ASKING_CLIENTS` takes a client only when it was seen to ask at every call; `antigravity-client` was seen not to.
+- A launch line never carries a credential. It is typed into a pane, so it is on the screen, in the shell's history and in `ps`. `launch.shell_command` refuses any variable but the folder ones in `LINE_ENV` (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GH_CONFIG_DIR`); the login of a new kind of agent belongs in a folder too.
 - `save` (and so the schedule) never restores, starts, moves or stops anything.
 - The registry never deletes a row by itself; only `sampan forget` or `X` in the ui (which asks first) removes one.
   A session whose tmux is gone becomes "stopped", not removed. If tmux itself cannot be read, the state is "unknown",
@@ -65,6 +68,8 @@ keeps the value but neither maintains it (after a `/clear` or a switch it can be
   refuses the file instead of ignoring the restriction. The same for a change of what an existing field means.
 - 0.44 and older refuse a file with a row key they do not know (nothing is overwritten); a header key they do not know
   they ignore, and drop on their next write.
+
+From 0.47 a row whose `agent` is a name sampan does not know is not a `Row`: `load_rows` leaves it out, so no action can reach it, `load_foreign` gives it to what only shows or must not take its id for a leftover, and `write_rows` writes it back as it was. `VERSION` stays 3: 0.47 writes nothing new, and an unknown agent is not a restriction that an older sampan could break, since 0.47 and later cannot act on such a row at all and 0.46 and older refuse the whole file. So the first version that *writes* a new agent must come after 0.47 is everywhere, or every older process that is still running loses the registry. A profile in `config.toml` with an unknown `agent` is kept aside the same way (`Config.foreign_profiles`).
 
 ## Data files
 
@@ -97,6 +102,6 @@ The file formats are documented in [docs/en/reference.md](docs/en/reference.md) 
 
 ## Testing
 
-`tests/guard.py` makes any real `tmux`, `claude`, `codex`, `lsof`, `launchctl`, `uv` call fail the test. Platform and
+`tests/guard.py` makes any real `tmux`, `claude`, `codex`, `lsof`, `launchctl`, `uv`, `gh`, `npx` or other agent (`agy`, `gemini`, `copilot`) call fail the test; `node` too, except for the harness of `tests/test_webapp_render.py`. Platform and
 environment are injected (`sys.platform`, `which`, `env`, `home`), never patched globally. `tests/test_scrub.py` keeps
 private names out of the repository.

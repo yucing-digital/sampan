@@ -19,7 +19,7 @@ import tomllib
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import tree
+from . import registry, tree
 from .actionlog import scrub
 from .fsutil import PRIVATE_FILE, atomic_write, private_dir, try_chmod
 from .registry import shown_keys
@@ -211,13 +211,15 @@ def forget(state_dir, sid):
 
 def listing(cfg, rows):
     """What `service list` and list_services say about each service, given the registry rows. state is the registry's
-    (active / retired), "gone" when the session is no longer registered."""
+    (active / retired), "gone" when the session is no longer registered, "unsupported" when its agent is one this version does
+    not know."""
     by_id = {r.id: r for r in rows if r.id}
+    foreign = {f.id for f in registry.load_foreign(cfg.registry_path)}
     out = []
     for name, e in sorted(load(cfg.state_dir).items()):
         row = by_id.get(e["session"])
         out.append({"name": name, "provides": e.get("provides", ""), "session": row.tmux if row else "", "id": e["session"],
-                    "agent": row.agent if row else "", "profile": row.profile if row else "", "state": row.state if row else "gone",
+                    "agent": row.agent if row else "", "profile": row.profile if row else "", "state": row.state if row else "unsupported" if e["session"] in foreign else "gone",
                     "credential": e.get("credential", ""), "wake": e.get("wake", ""),
                     "approval": "confirm" if cfg.mcp_confirm else "none",
                     "conversation_changed": bool(row and e.get("session_id") and e["session_id"] != row.session_id)})

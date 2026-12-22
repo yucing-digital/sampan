@@ -66,6 +66,7 @@ ACTING_TOOLS = ("send", "send_batch", "new_session", "cancel_dispatch", "folder_
 # Claude Code 2.1.287 sends "claude-code", Codex 0.164.0 sends "codex-mcp-client")
 ASKING_CLIENTS = {"claude-code", "codex-mcp-client"}  # Codex: only with approval_mode = "prompt" (codex_approval)
 NOT_ASKING = "這個 client 不會先問使用者；要用請在 config 設 [mcp] confirm = false"
+PARENT_UNKNOWN = "現在讀不到行程清單，還不能確認這個 sampan server 是由 agent 啟動的，所以這次沒有執行；請稍後再試一次"
 CODEX = "codex-mcp-client"
 CLAUDE_CODE = "claude-code"  # its permission prompt shows a tool's whole arguments (the cwd new_session will trust)
 # basename of the command of the process that must have started the server (checked 2026-10-27: Claude Code runs
@@ -79,7 +80,7 @@ SUMMARY_DESC = ("給核准的人看：這次傳送的目的與主要內容，2�
 SUMMARY_DESC_RAW = SUMMARY_DESC + "；raw=true（一行指令）時可以不帶"
 SUMMARY_DESC_OPT = f"選填：給自己的紀錄看的說明（最多 {SUMMARY_MAX} 字，不會傳給對方）"
 
-PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS = -32700, -32600, -32601, -32602
+PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR = -32700, -32600, -32601, -32602, -32603
 
 
 def _str(desc):
@@ -327,19 +328,46 @@ def identify_caller(cfg, run, pid):
 
 def parent_is_agent(run, ppid):
     """True when process ppid is a live claude / codex: the server was started by an agent, not piped into from a
-    shell (where clientInfo could claim anything). Unknown or unreadable → False (fail closed)."""
+    shell (where clientInfo could claim anything); False when it is anything else or gone; None when that cannot be said (ps
+    failed). None refuses like False (fail closed) but is asked again (ParentCheck)."""
     try:
-        p = list_procs(run).get(ppid)
+        procs = list_procs(run)
     except Exception as e:  # noqa: BLE001  a failed lookup refuses, it never allows
         _log(f"讀不到啟動 sampan mcp serve 的行程：{e}")
-        return False
+        return None
+    if not procs:
+        return None
+    p = procs.get(ppid)
     return p is not None and not p.zombie and p.comm in AGENT_PARENTS
+
+
+class ParentCheck:
+    """parent_is_agent, asked until it says True or False, which then stays (0.47: one failed ps at startup used to switch
+    the acting tools off for good). A parent that is gone before it was ever seen → False: its pid may be anyone's now."""
+
+    def __init__(self, run, ppid):
+        self.run, self.ppid, self.known = run, ppid, None
+
+    def __call__(self):
+        if self.known is None:
+            seen = parent_is_agent(self.run, self.ppid)
+            self.known = seen if os.getppid() == self.ppid else False
+        return self.known
 
 
 def _ok(obj):
     """A tool result: a str as plain text (inbox_take, reply), anything else as JSON."""
     text = obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False)
     return {"content": [{"type": "text", "text": text}], "isError": False}
+
+
+def _line_id(line):
+    """The id of a request line, or None when it has none to find."""
+    try:
+        rid = json.loads(line).get("id")
+    except (ValueError, AttributeError, RecursionError):
+        return None
+    return rid if isinstance(rid, (str, int, float)) else None
 
 
 def _err(text):
@@ -477,7 +505,7 @@ class Server:
     def __init__(self, cfg, run, stdin, stdout, *, caller, sleep=time.sleep, clock=time.monotonic, status_fn=None,
                  snapshot_fn=None, now_fn=_utcnow, resolve=None, parent_agent=False, start_of=None, reload=None, handover=None):
         self.cfg, self.run, self.stdin, self.stdout, self.caller = cfg, run, stdin, stdout, caller
-        self.parent_agent = parent_agent  # started by claude / codex (parent_is_agent); False refuses the acting tools
+        self._parent = parent_agent if callable(parent_agent) else lambda: parent_agent  # ParentCheck, or a known answer
         self.resolve = resolve  # () -> Caller, asked again before every tool that acts or reads a dispatch
         self.sleep, self.clock, self.now_fn = sleep, clock, now_fn
         # two row functions: status_fn (list_sessions shows last activity: the full status_rows) and watch_status_fn
@@ -528,6 +556,8 @@ class Server:
         if watch_interval is not None:
             watcher = threading.Thread(target=self._watch, args=(watch_interval,), daemon=True, name="sampan-mcp-watch")
             watcher.start()
+        if self.handed is not None:
+            self.handed["serving"] = True  # from here on an error is a crash, not a start that failed (cli._serve_swapped)
         if self.handed:
             self._log_swapped()
         try:
@@ -539,7 +569,11 @@ class Server:
                     continue
                 if not line:
                     break
-                self._handle_line(line)
+                try:
+                    self._handle_line(line)
+                except Exception as e:  # noqa: BLE001  one request that trips a bug must not end the connection
+                    _log(f"處理不了這個請求：{e!r}")
+                    self._error(_line_id(line), INTERNAL_ERROR, f"處理這個請求時出錯：{type(e).__name__}")
         finally:
             for t in self._threads:
                 t.join()
@@ -558,7 +592,14 @@ class Server:
             pass
         self._write({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
 
+    @property
+    def parent_agent(self):
+        """Started by claude / codex: True, False, or None while ps cannot say. Anything but True refuses the acting tools."""
+        return self._parent()
+
     def _idle(self):
+        if self.handed and self.handed.get("children"):
+            self.handed["children"] = mcp_reload.reap(self.handed["children"])
         if self.reload is None:
             return
         try:
@@ -572,7 +613,8 @@ class Server:
 
     def mail_busy(self):
         """Whether a live message goes to or from this session (a ring, an unanswered or just-answered dispatch, one this
-        server made): a swap waits for it. Unreadable → busy."""
+        server made): a swap waits for it. A finished one counts only for its sender, who is owed the notice: the receiver
+        has nothing left to do with it, and a sender that was stopped may never collect it. Unreadable → busy."""
         me_id, me_name = self.caller.id, self.caller.name
         try:
             items = dispatch.load(self.cfg.state_dir, ids=())
@@ -580,6 +622,8 @@ class Server:
         except (dispatch.DispatchError, OSError):
             return True
         for d in items:
+            if d.state in dispatch.FINISHED and d.id not in self.mine and not send.from_session(d, me_name, me_id):
+                continue
             if d.id in self.mine or ((d.id in owed or send.needs_settling(d, me_id))
                                      and (d.to_id == me_id or d.from_id == me_id or d.to_name == me_name
                                           or send.from_session(d, me_name, me_id))):
@@ -631,7 +675,7 @@ class Server:
             self._result(rid, {"tools": tools})
         elif method == "tools/call":
             name = params.get("name") if isinstance(params, dict) else None
-            if name not in TOOL_NAMES:
+            if not isinstance(name, str) or name not in TOOL_NAMES:
                 self._error(rid, INVALID_PARAMS, f"沒有這個工具：{name}")
                 return
             args = params.get("arguments") or {}
@@ -665,7 +709,11 @@ class Server:
             return None
         if self.told_old and not (self.told or {}).get(tool):
             return mcp_reload.STALE_LIST  # swapped to new code, and the client's list does not mark this tool
-        if not self.parent_agent or self.client_name not in ASKING_CLIENTS:
+        if self.client_name not in ASKING_CLIENTS:
+            return NOT_ASKING
+        if (parent := self.parent_agent) is None:
+            return PARENT_UNKNOWN
+        if not parent:
             return NOT_ASKING
         if self.client_name == CODEX:  # Codex asks only when its config.toml says so; read now, the user may change it.
             from . import codex_approval  # imports this module (ACTING_TOOLS)
@@ -943,6 +991,8 @@ class Server:
 
     def _channel_caller(self, what="頻道"):
         """Who calls a channel tool: looked up this time, never an earlier answer (these tools do not ask the user)."""
+        if self.client_name == CLAUDE_CODE and self.parent_agent is None:
+            raise ToolError(PARENT_UNKNOWN)
         if not self.parent_agent or self.client_name != CLAUDE_CODE:
             raise ToolError(f"{what}工具只給 Claude Code 裡的 sampan MCP 用")
         if self.resolve is not None:
@@ -1244,7 +1294,9 @@ class Server:
     def _tree_caller(self):
         """The registered agent session that calls stop_child / restore_child, looked up anew for this call (an unsure lookup
         is a refusal here, not "the one known before"); ToolError for anything else."""
-        if not self.parent_agent:
+        if (parent := self.parent_agent) is None:
+            raise ToolError(PARENT_UNKNOWN)
+        if not parent:
             raise ToolError("這個 sampan server 不是由 agent 啟動的，不能用這個工具")
         caller = self.caller
         if self.resolve is not None:

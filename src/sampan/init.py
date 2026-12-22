@@ -237,7 +237,7 @@ def _propose_additions(existing, text, detected, ask, out, home):
     chosen = dict(existing.marketplaces)
     # disabled profiles count too: their directory is not new, and their name is taken
     by_dir = {_key(p.config_dir): p for p in existing.all_profiles.values() if p.agent == "claude"}
-    taken = set(existing.all_profiles)
+    taken = set(existing.all_profiles) | set(existing.foreign_profiles)
     plugin_adds, new_mk, new_profiles = {}, {}, []
     for d in detected:
         p = by_dir.get(_key(d.config_dir))
@@ -510,7 +510,7 @@ def cmd_profile_add(cfg, run, out, name, *, dir, home, codex=False, env=None, in
     if not NAME_RE.match(name):
         out(f"❌ profile {NAME_RULE}")
         return 1
-    if name in cfg.all_profiles:
+    if name in cfg.all_profiles or name in cfg.foreign_profiles:
         out(f"❌ 已經有 profile {name}")
         return 1
     if dir is None:

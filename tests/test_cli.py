@@ -669,7 +669,7 @@ class CliTest(unittest.TestCase):
         self.assertEqual(lc.call_args.args[2], 4321)  # again on demand (unsure lookups raise, kept by the server)
         self.assertIs(seen["again"], caller)
         self.assertIs(seen["caller"], caller)
-        self.assertIs(seen["parent_agent"], True)  # the parent (4321) is claude
+        self.assertIs(seen["parent_agent"](), True)  # the parent (4321) is claude
         self.assertIs(seen["stdout"], proto)
         self.assertIsNot(seen["sys_stdout"], proto)  # a stray print cannot corrupt the protocol stream
         self.assertIs(restored, proto)
@@ -687,7 +687,7 @@ class CliTest(unittest.TestCase):
             seen["parent_agent"] = parent_agent
             return 0
 
-        for ps in (cp(out=ps_line(4321, 1, "/bin/zsh", "-zsh") + "\n"), cp(1)):
+        for ps, want in ((cp(out=ps_line(4321, 1, "/bin/zsh", "-zsh") + "\n"), False), (cp(1), None)):  # None: asked again
             with self.subTest(ps=ps):
                 fake_run = FakeRunner(strict=True)
                 fake_run.on(["ps", "-A"], ps)
@@ -696,7 +696,7 @@ class CliTest(unittest.TestCase):
                         mock.patch("sys.stdin", io.TextIOWrapper(io.BytesIO(b""))), \
                         mock.patch("sampan.runner.run", fake_run), mock.patch("os.getppid", return_value=4321):
                     self.assertEqual(cli.main(["mcp", "serve"]), 0)
-                self.assertIs(seen["parent_agent"], False)
+                    self.assertIs(seen["parent_agent"](), want)
 
     def test_dispatches_cancel_end_to_end(self):
         from sampan import dispatch

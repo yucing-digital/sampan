@@ -26,7 +26,7 @@
 | `[profiles.<名稱>] config_dir` | 必填，字串路徑（可用 `~/`） |
 | `[profiles.<名稱>] default` | 剛好一個 profile 要設 `true`：只代表「沒指定 profile 時用哪個」（`sampan new`、選單的預設），**跟要不要設 `CLAUDE_CONFIG_DIR` 無關**。是否設 `CLAUDE_CONFIG_DIR` 看 `config_dir`：剛好是 `~/.claude`（resolve 之後比對）的 profile 啟動時不設這個變數、登入狀態在 `~/.claude.json`；其他 profile 一律帶 `CLAUDE_CONFIG_DIR=<自己的 config_dir>`、用自己的 `.claude.json`（0.18.1 起；之前 `default` 的那個一律不帶變數，把 `default = true` 搬到不在 `~/.claude` 的 profile 會讓它悄悄跑在 `~/.claude`） |
 | `[profiles.<名稱>] label` | 顯示用，例如帳號 email |
-| `[profiles.<名稱>] agent` | `"claude"`（預設）或 `"codex"`；Codex profile 的 `config_dir` 是它的 `CODEX_HOME`，沒有 `plugins`。有多個 Codex profile 時，sampan 開 Codex 用第一個使用中的，執行中的 Codex session 也都算在它名下（多帳號還不支援） |
+| `[profiles.<名稱>] agent` | `"claude"`（預設）或 `"codex"`；Codex profile 的 `config_dir` 是它的 `CODEX_HOME`，沒有 `plugins`。有多個 Codex profile 時，sampan 開 Codex 用第一個使用中的，執行中的 Codex session 也都算在它名下（多帳號還不支援）。其他名稱（較新版 sampan 寫的，0.47 起）不會讓設定檔整份讀不進來：那個 profile 不能用，內容原樣留著，名稱算已被用掉，`sampan profile list` 和 `doctor` 會列出來 |
 | `[profiles.<名稱>] disabled` | 布林，`true` 表示停用（隱藏、不能開新 session、plugins sync 跳過）；預設 profile 不能停用 |
 | `[profiles.<名稱>] plugins` | 字串清單，每項 `plugin@marketplace`，marketplace 必須在 `[marketplaces]` |
 
@@ -46,6 +46,8 @@
 | `protect` | `["*-pm"]` | 不列為「可以停」的名稱樣式 |
 
 `[limits.owners]` 只放「擁有者名稱 = profile 清單」（一個 profile 只能在一處；沒列的 profile 與 tmux 外的 `claude` 歸「其他」，紅燈下沒有保底）。**記憶體紅燈**（只有這個會擋）＝下列任一：壓縮 >40% 或 swap ≥45%（占 RAM）而且正在寫出 swap；壓縮與 swap 同時偏高；上述第一種成立後 10 分鐘內壓縮或 swap 仍偏高；可用記憶體 `kern.memorystatus_level` <15。負載只顯示，不參與。讀不到的項目當「不知道」，不會因為量不到就拒絕。
+
+**算進數量的 agent**：互動的 Claude 與 Codex；0.47 起也算 Antigravity CLI（`agy`）、Gemini CLI、Copilot CLI（同一個 agent 的上下層行程只算一個；`-p` 這類一次性的和 `mcp` 子指令不算）。它們不受 sampan 管理，只是佔用記憶體所以要算。
 
 狀態資料夾多了：`resources.json`（最近兩次取樣、`last_swapout_red_at`、開機時間，最多每 30 秒寫一次）、`limits-reservations.json`（正在啟動、還沒出現在 `ps` 的名額，每筆約 2 分鐘後自己失效）、`limits.lock`、`resources.lock`。舊版會忽略它們。
 
@@ -99,7 +101,7 @@ MCP `list_sessions` 頂層多一個 `limits`：`running`、`starting`、`limit`�
 | 欄位 | 說明 |
 |---|---|
 | `tmux` | tmux session 名稱（唯一） |
-| `agent` | `"claude"` 或 `"codex"` |
+| `agent` | `"claude"` 或 `"codex"`；其他名稱見下面「不認得的 agent」 |
 | `profile` | config.toml 的 profile 名稱；codex 為 `""` |
 | `session_id` | Claude 的對話 id，或 Codex 的 thread id |
 | `cwd` | 工作目錄（絕對路徑） |
@@ -117,6 +119,8 @@ MCP `list_sessions` 頂層多一個 `limits`：`running`、`starting`、`limit`�
 `version = 1`、`2` 的舊檔仍可讀（缺的 `agent` 視為 `claude`、`pid` 視為 `null`、`id` 與 `alias` 由 `sampan migrate` 補上），0.15 寫入時一律是 3。0.45 起，列與檔頭裡不認得的欄位會保留、原樣寫回（降版的限制見下一段）。0.14 以前的 sampan 讀到 3 會拒絕、不覆蓋；要降到 0.14 就先降到 0.16、在那裡跑 `sampan migrate --revert`（見下）。每次改寫前，若 session 有實際變動（`seen_at`、`pid`、`server` 不算），會把舊檔複製到 `history/registry-<時間>.json`（保留最近 20 份）。時間（`saved_at`、`seen_at`、歷史檔名）一律以 UTC 寫入（`+00:00`），畫面上顯示時才換成本地時間；舊版留下的歷史檔名可能是本地時間。
 
 **不認得的欄位（0.45 起）**：較新版本加的欄位，0.45 以後的 sampan 讀得進來、寫回時原樣保留，但**不會跟著更新、也不會照著做**（例如 `/clear` 或換 profile 後，跟對話有關的值可能過期）。限制類的新欄位仍會升 `version`，讓舊版拒讀。**降版的範圍**：降到 0.44 以前，列裡有那一版不認得的欄位時整份拒讀（不會覆蓋檔案），跟以前一樣。0.43 以前的錯誤訊息會建議從 `history/` 挑一份還原：**不要照做**，那會丟掉新欄位和之後的變更，改用升級或重連；**檔頭**（`version`、`machine`、`saved_at`、`sessions` 以外的 key）0.44 以前會忽略，**下次寫回時丟掉**。
+
+**不認得的 agent（0.47 起）**：`agent` 是這版不認得的名稱時（較新版寫的），只有那一列不能用，其他照常：`sampan status` 顯示「這版不支援」，不能啟動、接回、送訊息、停止、改名、忘掉，也不能用它的名稱開新 session；寫回時整列原樣保留（資料夾、上下級也留著）。0.47 自己不會寫出這種列。`agent` 是空的或不是文字仍算壞檔。**0.46 以前讀到這種列會整份拒讀**（不會覆蓋檔案）。
 
 ## `env/<登記表 id>.json`（`version = 1`，在狀態資料夾裡，0.43）
 
@@ -288,14 +292,16 @@ stdio MCP server（每行一則 JSON-RPC 2.0；協定版本 `2025-06-18`，clien
 
 - **Claude Code**：工具帶 `anthropic/requiresUserInteraction`，每次呼叫都問，連 auto／bypass 模式也問。
 - **Codex**：`sampan mcp install` 在 Codex 的 `config.toml` 寫 `[mcp_servers.sampan.tools.<工具>]` 的 `approval_mode = "prompt"`（`send`、`send_batch`、`new_session`、`cancel_dispatch`、`folder_move`、`resend`）；`inbox_take`、`reply` 在 `confirm` 開著時寫成 `approve`（收信回信不問）。0.14 新增 `send_batch`、0.17 新增 `resend`：**Codex 要再跑一次 `sampan mcp install`**，在那之前 Codex 會拒絕新的工具（`resend` 回「Codex 的 sampan 工具沒設成每次詢問（<路徑>）：跑 sampan mcp install」，其他工具照常），`sampan doctor` 會指出「Codex 的 sampan 工具表要更新」。`confirm = false` 或 `uninstall` 時只拿掉設成 `prompt` 的那幾段（使用者自己改成 `approve` 的不動）。改檔前先備份成 `config.toml.bak-sampan-<YYYYmmdd-HHMMSS>`，只動 sampan 的那幾段，其他每個位元組（含 CRLF、註解）原樣保留，檔案以 UTF-8 讀寫；改完驗證不是合法 TOML 就不寫。使用者在 Codex 的詢問裡選「always allow」時，Codex 會把它改成 `approve`：`sampan doctor` 會報出來，再跑 `sampan mcp install` 就改回 `prompt`。
-- **只認會先問人的 client**：`confirm = true` 時這些會動作的工具只給 `claude-code`、`codex-mcp-client` 用，其他 client 回「這個 client 不會先問使用者；要用請在 config 設 [mcp] confirm = false」。`sampan mcp serve` 的直接上層行程還要是 `claude` 或 `codex`（啟動時查一次，查不到也算不是）：從 shell 把 JSON-RPC 灌進 `sampan mcp serve`、自稱 `claude-code` 會被拒絕，但只看名稱、可以假冒（見下方限制）。`codex exec` 在 approval policy 為 `never` 時不會問人，這些會動作的工具會被 Codex 拒絕（已實測），不會不問就執行。Codex 還要求那個工具在 Codex 實際使用的 `CODEX_HOME`（沒設就 `~/.codex`）與 sampan 設定的 Codex 家目錄兩邊都是 `approval_mode = "prompt"`，否則回「Codex 的 sampan 工具沒設成每次詢問（<路徑>）：跑 sampan mcp install」。
+- **只認會先問人的 client**：`confirm = true` 時這些會動作的工具只給 `claude-code`、`codex-mcp-client` 用，其他 client 回「這個 client 不會先問使用者；要用請在 config 設 [mcp] confirm = false」。`sampan mcp serve` 的直接上層行程還要是 `claude` 或 `codex`（啟動時查；那一刻讀不到行程清單時先拒絕、下一次呼叫再查，0.47 起不會因為一次讀不到就一直拒絕）：從 shell 把 JSON-RPC 灌進 `sampan mcp serve`、自稱 `claude-code` 會被拒絕，但只看名稱、可以假冒（見下方限制）。`codex exec` 在 approval policy 為 `never` 時不會問人，這些會動作的工具會被 Codex 拒絕（已實測），不會不問就執行。Codex 還要求那個工具在 Codex 實際使用的 `CODEX_HOME`（沒設就 `~/.codex`）與 sampan 設定的 Codex 家目錄兩邊都是 `approval_mode = "prompt"`，否則回「Codex 的 sampan 工具沒設成每次詢問（<路徑>）：跑 sampan mcp install」。
 - **`sampan doctor`** 會檢查：「Codex 的 sampan 工具沒設成每次詢問（[mcp] confirm = true）：跑 sampan mcp install 補上」、「…還設著每次詢問（[mcp] confirm = false）：跑 sampan mcp install 拿掉」、「Codex config.toml 讀不了：…」。
 - **agent 從 Bash 跑指令**：`confirm = true` 時，`sampan send`、`sampan send-batch`、`sampan new … --message`、`sampan dispatches cancel`、`sampan dispatches resend` 由 agent（不是終端機前的人）執行會被拒絕（結束碼 2）；要讓 agent 直接用指令，設 `[mcp] confirm = false`。
+- **誰算 agent（0.47）**：從執行 sampan 的行程往上找，最近的是 Claude、Codex、Antigravity CLI（`agy`）、Gemini CLI 或 Copilot CLI，就是 agent 在跑：只有人能跑的指令拒絕，`confirm` 照樣適用；都沒有才算人。後三種 sampan 不管理，一律是「未登記的 session」。node、bun、Electron 本身不算，所以在 VS Code、Cursor 之類的內建終端機裡你還是人。**Antigravity 桌面 App 的內建終端機也算人**：從行程看不出是你打的還是它的 agent 跑的（VS Code 加 Copilot 也一樣），當成 agent 會把你擋在自己的終端機外；代價是桌面 App 的 agent 在裡面跑指令會被當成人。agy 的 MCP client（`antigravity-client`）不在會先問人的清單裡：它選過「一律允許」之後就不再問。
 - **改 `[mcp] confirm` 之後**：Claude 在 MCP server 重啟時才讀到（新 session 或 `/mcp` 重新連線）；Codex 要再跑一次 `sampan mcp install`。
 
 限制：
 - 用 `--dangerously-bypass-approvals-and-sandbox` 開的 Codex 還會不會問，官方沒有說明，沒有驗證過，視為未確認。
 - 這擋不住自己對 tmux pane 打字的 agent（`tmux send-keys`）。Claude Code 的 sandbox 可以擋，但 sampan 不替你設定。
+- 認 agent 只看行程的名稱與指令：沒列在上面的 agent（包括各 IDE 裡的）仍會被當成人。這是防意外，不是安全邊界。
 - 上層行程檢查只看名稱：它擋得住單純把 JSON-RPC 灌進 `sampan mcp serve` 的 agent，但名稱可以假冒（例如 `exec -a claude`，或叫 claude 的連結），所以跟 `tmux send-keys`、改 `[mcp] confirm` 一樣，擋不住刻意繞過 sampan 的 agent。
 
 ### 換版後自動換新程式（0.46，預設關）
@@ -303,11 +309,11 @@ stdio MCP server（每行一則 JSON-RPC 2.0；協定版本 `2025-06-18`，clien
 `[mcp] reload = true` 之後，升版時還在跑舊版的 `sampan mcp serve` 會在**確定閒置**時自己換成新版（`exec`：同一個行程，pid、啟動時間、上層行程、stdin／stdout 都不變，Claude Code 不會斷線，對話不丟）。先用 `reload_profiles = ["某個 profile"]` 只開一兩個 profile 試。
 
 - **只有 Claude Code**，而且是 `sampan mcp serve` 的上層行程是 `claude`、登記過的 session。Codex 不看換過的工具清單，不處理；它和不在清單裡的 profile 照舊要 `/mcp` → Reconnect 或重開。
-- **什麼時候換**：新版本比啟動時的版本**新**（降版、同版、開發版都不換；降版仍由 0.45 的清單列出來）、版本和安裝時間靜止約 8 秒（各行程再錯開最多 20 秒）、新版的**自檢**過了（超過 1 分鐘的結果會重跑一次），而且這時 (1) 沒有進行中的工具呼叫（含 `wait`），(2) 沒有正在跑的監看輪，(3) stdin 沒有沒讀完的資料，(4) 沒有送給這個 session 或它送出的、還沒結束的派工（排隊、已按門鈴、已取走沒回覆、還欠通知）。忙的時候每幾秒再看一次；一直有訊息進來（1 秒內沒有空檔）就一直不換。
+- **什麼時候換**：新版本比啟動時的版本**新**（降版、同版、開發版都不換；降版仍由 0.45 的清單列出來）、版本和安裝時間靜止約 8 秒（各行程再錯開最多 20 秒）、新版的**自檢**過了（超過 1 分鐘的結果會重跑一次），而且這時 (1) 沒有進行中的工具呼叫（含 `wait`），(2) 沒有正在跑的監看輪，(3) stdin 沒有沒讀完的資料，(4) 沒有送給這個 session 或它送出的、還沒結束的派工（排隊、已按門鈴、已取走沒回覆；它送出的還欠通知也算，別人送來、已結束、只欠寄件人通知的不算，0.47）。忙的時候每幾秒再看一次；一直有訊息進來（1 秒內沒有空檔）就一直不換。
 - **自檢**：舊行程在子行程跑新版的 `sampan mcp reload-check`（隱藏指令，唯讀）：每個模組都 import 得起來、設定與登記表讀得進來、沒有待做的資料遷移、也不是降回 0.16 格式的狀態（遷移要由一個人跑的 sampan 指令做，自動換不做）、交接格式相同。沒過就不換，舊行程照舊，約 10 分鐘後或安裝有變動時再試。
 - **交接**：環境變數 `SAMPAN_MCP_HANDOVER`（只在 exec 當下放進新行程的環境）帶 client 名稱和這個 client 拿到的工具標記；呼叫者身分、設定、心跳都由新行程重新查。新行程只接受寫著自己 pid 的，啟動時先從環境拿掉才開子行程，然後送 `notifications/tools/list_changed` 請 client 重抓工具清單。重抓前，新版才標成要先問人的工具會被拒絕（「這個連線拿到的工具清單沒有要求先問使用者…」），不會讓舊清單繞過核准。以 server 收到重抓請求為準：client 收到新清單之前就送出的那一次呼叫擋不到。
-- **失敗**：exec 失敗（`OSError`）就留在原行程。exec 之後新行程起不來（設定剛好壞了、資料升級沒完成、啟動時出錯）時不會結束，連線留著，每次呼叫都回原因並請你 `/mcp` → Reconnect；但 sampan 的工具在那之前不能用。新程式壞到連 `sampan` 指令都載入不了時沒有退路，連線會斷（自檢就是為了擋它）。自檢沒過的原因（同樣的只記一次）、換版、完成、exec 失敗都寫進 `actions.log`（label `mcp-reload`）和 `mcp serve` 的 stderr。
-- **沒驗證的**：Claude Code 互動畫面（TUI）裡的實際表現，包括它收到 `list_changed` 會不會重抓、重抓後是否照新的 `requiresUserInteraction` 詢問、連線斷掉後會不會自動重開（非互動模式用玩具 server 試過會重抓、會重開）；換版當下剛好有門鈴；真的用 `sampan update` 升版觸發的整條路徑；Linux。測試用真的行程、真的管線與 `os.execve` 驗過管線不斷、換版前後送進來的請求一個不漏，但新版的自檢在那個測試裡是假的。
+- **失敗**：exec 失敗（`OSError`）就留在原行程。exec 之後新行程起不來（設定剛好壞了、資料升級沒完成、啟動時出錯）時不會結束，連線留著，每次呼叫都回原因並請你 `/mcp` → Reconnect；但 sampan 的工具在那之前不能用，心跳也會拿掉（0.47），寄件人不會以為它還收得到。開始服務之後才出的錯不算「起不來」，照一般當掉處理。新程式壞到連 `sampan` 指令都載入不了時沒有退路，連線會斷（自檢就是為了擋它）。自檢沒過的原因（同樣的只記一次）、換版、完成、exec 失敗都寫進 `actions.log`（label `mcp-reload`）和 `mcp serve` 的 stderr。
+- **沒驗證的**：Claude Code 互動畫面（TUI）裡的實際表現，包括它收到 `list_changed` 會不會重抓、重抓後是否照新的 `requiresUserInteraction` 詢問、連線斷掉後會不會自動重開（非互動模式用玩具 server 試過會重抓、會重開）；換版當下剛好有門鈴；真的用 `sampan update` 升版觸發的整條路徑。測試用真的行程、真的管線與 `os.execve` 驗過管線不斷、換版前後送進來的請求一個不漏，但新版的自檢在那個測試裡是假的。
 - **降版**：0.45 以前沒有這個功能，行程照舊；設定檔的 `reload`、`reload_profiles` 舊版忽略。
 
 ## `sampan restart <名稱…>`

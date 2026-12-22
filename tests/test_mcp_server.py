@@ -386,12 +386,64 @@ class ParentAgentTest(Base):
                 self.assertIs(mcp_server.parent_is_agent(self.ps(lines), ppid), want)
         failing = FakeRunner(strict=True)
         failing.on(["ps", "-A"], cp(1))
-        self.assertIs(mcp_server.parent_is_agent(failing, 200), False)  # lookup failure: fail closed
+        self.assertIsNone(mcp_server.parent_is_agent(failing, 200))  # cannot say: refused (below), and asked again
         boom = FakeRunner(strict=True)
         boom.on(["ps", "-A"], lambda _a: (_ for _ in ()).throw(OSError("no ps")))
         with mock.patch.object(mcp_server, "_log") as log:
-            self.assertIs(mcp_server.parent_is_agent(boom, 200), False)
+            self.assertIsNone(mcp_server.parent_is_agent(boom, 200))
         self.assertEqual(log.call_count, 1)
+
+    def test_a_failed_ps_is_asked_again_and_a_definite_answer_stays(self):
+        good, bad = cp(out="\n".join(self.SHELL) + "\n"), cp(1)
+        for ppid, want in ((200, True), (300, False)):
+            answers = [bad, bad, good]
+            run = FakeRunner(strict=True)
+            run.on(["ps", "-A"], lambda _a: answers.pop(0))
+            with mock.patch("os.getppid", return_value=ppid):
+                check = mcp_server.ParentCheck(run, ppid)
+                self.assertEqual([check(), check(), check(), check()], [None, None, want, want])  # the 4th runs no ps
+        run = FakeRunner(strict=True)
+        run.on(["ps", "-A"], good)
+        with mock.patch("os.getppid", return_value=1):  # our parent ended before it was ever seen: 200 may be anyone's now
+            self.assertIs(mcp_server.ParentCheck(run, 200)(), False)
+
+    def test_while_ps_cannot_say_the_tools_refuse_without_advising_confirm_off(self):
+        s = mcp_server.Server(self.cfg, tmux_runner(), io.StringIO(), io.StringIO(), caller=CALLER_A, parent_agent=lambda: answer)
+        s.client_name = "claude-code"
+        answer = None
+        self.assertEqual(s._client_asks("send"), mcp_server.PARENT_UNKNOWN)
+        self.assertNotIn("confirm", mcp_server.PARENT_UNKNOWN)
+        for ask in (s._channel_caller, s._tree_caller):
+            with self.assertRaisesRegex(mcp_server.ToolError, "稍後再試"):
+                ask()
+        s.client_name = "other"  # a client that would never ask is told so, whatever ps says
+        self.assertEqual(s._client_asks("send"), mcp_server.NOT_ASKING)
+        s.client_name, answer = "claude-code", True  # noqa: F841  read by the lambda: the next call goes through
+        self.assertIsNone(s._client_asks("send"))
+        answer = False  # noqa: F841
+        self.assertEqual(s._client_asks("send"), mcp_server.NOT_ASKING)
+
+    def test_antigravity_is_never_taken_for_a_client_that_asks(self):
+        """agy leaves requiresUserInteraction alone once the person chose "always allow" (probed on 1.6.1): adding its client
+        name to ASKING_CLIENTS would let it act without anyone being asked. Fail closed."""
+        self.assertEqual(mcp_server.ASKING_CLIENTS, {"claude-code", "codex-mcp-client"})
+        self.assertEqual(mcp_server.AGENT_PARENTS, ("claude", "codex"))
+        for parent in (True, False, None):
+            s = mcp_server.Server(self.cfg, tmux_runner(), io.StringIO(), io.StringIO(), caller=CALLER_A, parent_agent=parent)
+            s.client_name = "antigravity-client"
+            for tool in mcp_server.ACTING_TOOLS:
+                self.assertEqual(s._client_asks(tool), mcp_server.NOT_ASKING)
+        agy = "/opt/homebrew/Caskroom/antigravity-cli/1.6.1/antigravity"
+        self.assertIs(mcp_server.parent_is_agent(self.ps([ps_line(500, 1, agy, agy)]), 500), False)
+
+    def test_a_request_that_trips_a_bug_is_answered_and_the_next_one_served(self):
+        c = self.serve(Client([init(1), req(2, "tools/call", {"name": ["x"]}), req(3, "ping")]))
+        self.assertEqual(c.response(2)["error"]["code"], -32602)
+        self.assertEqual(c.response(3)["result"], {})
+        with mock.patch.object(mcp_server, "tools_list", side_effect=RuntimeError("bug")):
+            c = self.serve(Client([init(1), req(2, "tools/list"), req(3, "ping")]))
+        self.assertEqual(c.response(2)["error"]["code"], -32603)
+        self.assertEqual(c.response(3)["result"], {})
 
     def test_shell_parent_refused_even_as_claude_code(self):
         calls = {"send": {"session": "b", "message": "hi"}, "cancel_dispatch": {"id": "ffff"},

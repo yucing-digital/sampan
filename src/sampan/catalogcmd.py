@@ -94,6 +94,8 @@ def _add(cfg, out, src, sha, ask):
 def _marks(item):
     if item["state"] == "gone":
         return "　⚠ session 已不在登記表"
+    if item["state"] == "unsupported":
+        return "　⚠ 這版 sampan 不支援它的 agent"
     marks = "　（retired）" if item["state"] == "retired" else ""
     return marks + ("　⚠ 對話換過（/clear 之後也會這樣；如果是同名重開的另一個 session，確認它該不該提供這個服務）"
                     if item["conversation_changed"] else "")

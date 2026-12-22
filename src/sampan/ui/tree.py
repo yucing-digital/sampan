@@ -8,7 +8,7 @@ from ..status import State
 
 FILTERS = ("全部", "等人", "線上", "執行中", "閒置", "已停止", "異常")  # Tab order of the main list's state filter
 ODD = {State.PROFILE_MISMATCH, State.AGENT_MISMATCH, State.UNREGISTERED, State.NO_AGENT, State.MULTI, State.UNKNOWN,
-       State.AWAIT_TRUST}
+       State.AWAIT_TRUST, State.UNSUPPORTED}
 
 
 def own_light(row):

@@ -4,7 +4,8 @@ Installed once by tests/__init__.py (so it is active for any way of running the 
 real call points -- subprocess.run / Popen (which also covers call / check_* and sampan.runner.run,
 since those go through them) and os.exec* -- and raises RealCommandBlocked for:
 
-  * tmux, claude, codex, lsof, launchctl, uv, osascript, sampan: always;
+  * tmux, claude, codex, lsof, launchctl, uv, osascript, sampan, other agents (agy, antigravity, gemini, copilot), gh, npx: always;
+  * node: always, but tests/test_webapp_render.py lets it through for its own harness (allow_real_commands);
   * git: only network / mutating subcommands (ls-remote, fetch, clone, push, pull).
     Read-only local git (e.g. `git ls-files` in test_scrub) stays allowed.
 
@@ -38,7 +39,9 @@ import re
 import subprocess
 import sys
 
-BLOCKED = frozenset({"tmux", "claude", "codex", "lsof", "launchctl", "uv", "osascript", "sampan", "systemctl", "tmutil", "loginctl"})
+BLOCKED = frozenset({"tmux", "claude", "codex", "lsof", "launchctl", "uv", "osascript", "sampan", "systemctl", "tmutil", "loginctl",
+                     "agy", "antigravity", "gemini", "copilot",  # other agents: a start costs quota and may ask for a login
+                     "gh", "node", "npx"})  # gh: the person's login; node / npx: how gemini and copilot start (and npx downloads)
 BLOCKED_GIT_SUBCOMMANDS = frozenset({"ls-remote", "fetch", "clone", "push", "pull"})
 
 SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})

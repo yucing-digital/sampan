@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from sampan import dispatch, webserver
+from tests.guard import allow_real_commands
 from tests.test_webserver import Live
 
 HARNESS = Path(__file__).parent / "web_dom_harness.js"
@@ -41,7 +42,8 @@ class AppRenderTest(unittest.TestCase):
         api = {p: self.answer(p) for p in paths}
         hashes = ["#/", "#/s/mine", "#/s/down", "#/s/theirs", "#/s/none", "#/dispatches", "#/d/d1", "#/d/d2", "#/d/zz", "#/settings"]
         req = {"script": str(SCRIPT), "routes": [{"hash": h, "api": api} for h in hashes]}
-        r = subprocess.run(["node", str(HARNESS)], input=json.dumps(req), capture_output=True, text=True, timeout=60)
+        with allow_real_commands("node"):  # app.js with a fake DOM: no agent, no network
+            r = subprocess.run(["node", str(HARNESS)], input=json.dumps(req), capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         return api, {o["hash"]: o for o in json.loads(r.stdout)}
 
