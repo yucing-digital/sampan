@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-22
+
+**Upgrading**: nothing to do first. The registry version (3), the config format and the handover of 0.46 are unchanged; `TREE_RULES` is unchanged. A `sampan mcp serve` that is already running keeps the old rules until it is reconnected (`/mcp` → sampan → Reconnect) or, with `[mcp] reload`, has taken this version; commands typed or run in a shell follow the new rules at once. If you run sampan from inside `agy`, `gemini` or `copilot`, person-only commands are refused there from now on: use a terminal of your own. **Downgrade**: 0.46 reads everything 0.47 writes. Only a later version writes rows of another agent, and 0.46 and older refuse a registry that has one.
+
 ### Security
 - **Antigravity CLI (`agy`), Gemini CLI and Copilot CLI are agents, not a person at a terminal.** A person-only command (`stop`, `restore`, `restart`, …) one of them ran from its shell was let through, and `[mcp] confirm` did not hold for its `sampan send`. Now they are refused like Claude and Codex. A person in the built-in terminal of VS Code, Cursor or the Antigravity desktop app is still a person (`docs/en/reference.md`, "Who counts as an agent", also for what this does not catch).
 - A launch line may set only `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GH_CONFIG_DIR`; anything else is refused, so a credential cannot end up on the screen or in `ps`.
