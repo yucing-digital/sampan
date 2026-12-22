@@ -22,7 +22,7 @@ PACKAGES = {"@google/gemini-cli": "gemini", "@github/copilot": "copilot"}
 RUNTIMES = frozenset({"node", "nodejs", "bun"})
 VALUE_OPTIONS = frozenset({"-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions", "--env-file"})
 # a path to one of the names in a folder with a space. The line alone does not say where the program ends (`/usr/bin/vim x/agy`), so
-# it is used only where something else does: _spaced for a program, "/bin/" before the name for a script.
+# it is used only where something else does: _spaced for a program, "/bin/" or "/.bin/" (npx, node_modules) before the name for a script.
 SPACED = re.compile(r"/(?:\S|\s(?![\s/-]))*?/(antigravity|agy|gemini|copilot)(?=\s|$)")
 PROGRAM = re.compile(r"^/.*?/antigravity(?=\s|$)")  # the program of a command line that starts with its full path (it may have spaces)
 BUNDLE = ".app/Contents/MacOS/"
@@ -58,7 +58,7 @@ def _parse(p):
     script = words[i]
     if not script.endswith((".js", ".mjs", ".cjs")):  # a folder with a space splits the path: look up to the first option
         script = " ".join(words[i:]).split(" -", 1)[0]
-        if (m := SPACED.match(script)) and m.group(1) in SCRIPTS and m.group(0).endswith(f"/bin/{m.group(1)}"):
+        if (m := SPACED.match(script)) and m.group(1) in SCRIPTS and m.group(0).endswith((f"/bin/{m.group(1)}", f"/.bin/{m.group(1)}")):
             return SCRIPTS[m.group(1)], " ".join(words[i:])[m.end():].split()
     if m := PACKAGE.search(script):
         return PACKAGES[m.group(1)], script[m.end():].split()[1:] + words[i + len(script.split()):]

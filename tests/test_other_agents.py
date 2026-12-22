@@ -34,6 +34,7 @@ AGENTS |= {
     "agy under a home with a space (Linux)": ("antigravity", [(200, 100, "agy", "/home/Jane Doe/.local/bin/agy")]),
     "gemini under a home with a space": ("gemini", [(200, 100, "node", f"node --no-warnings=DEP0040 {HOME}/.nvm/versions/node/v24/bin/gemini -m x"),
                                                     (201, 200, HOME + "/", f"{HOME}/.nvm/versions/node/v24/bin/node --max=1 {HOME}/.nvm/versions/node/v24/bin/gemini -m x")]),
+    "gemini by npx under a home with a space": ("gemini", [(200, 100, "node", f"node {HOME}/.npm/_npx/ab12/node_modules/.bin/gemini")]),
     "copilot under a home with a space": ("copilot", [(200, 100, "node", f"node {HOME}/.nvm/versions/node/v24/bin/copilot")]),
 }
 HELPER = "/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper (Plugin).app/Contents/MacOS/Antigravity Helper (Plugin)"
