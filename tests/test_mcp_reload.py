@@ -1,0 +1,437 @@
+"""0.46: an idle `mcp serve` swaps to the new code by itself (mcp_reload.py)."""
+import dataclasses
+import json
+import os
+import queue
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from sampan import dispatch, mcp_reload, mcp_server
+from sampan.send import Caller
+from tests.helpers import make_env
+from tests.test_mcp_server import init, req
+
+CALLER = Caller("a", "alice", "claude", "%1", id="id-a")
+
+
+class FakeServer:
+    """What Reload asks of the server."""
+
+    def __init__(self, cfg, **kw):
+        self.caller, self.parent_agent, self.client_name, self.told = CALLER, True, "claude-code", {"send": True}
+        self.start_of, self.nonce, self.mine = None, "abcd", set()
+        self.round_lock = threading.Lock()
+        self.is_quiet, self.busy, self.flushed = True, False, 0
+        self.__dict__.update(kw)
+
+    def quiet(self):
+        return self.is_quiet
+
+    def mail_busy(self):
+        return self.busy
+
+    def flush(self):
+        self.flushed += 1
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.cfg = dataclasses.replace(make_env(Path(tempfile.mkdtemp())), mcp_reload=True)
+        self.clock, self.execs, self.checks = Clock(), [], []
+        self.target, self.at = "0.46.1", 100.0
+
+    def reload(self, check=None, **kw):
+        def run_check(target):
+            self.checks.append(target)
+            return check
+
+        class Sync(mcp_reload.Reload):  # the check runs at once, not in a thread
+            def _start_check(self, target):
+                self.state = "checking"
+                reason = run_check(target)
+                if reason:
+                    self.failed_at, self.state = self.clock(), "failed"
+                    self.say(f"不換到 {target}：{reason}")
+                else:
+                    self.state = "ready"
+
+        args = dict(clock=self.clock, wall=lambda: self.clock.t, version_fn=lambda: self.target, booted="0.46.0",
+                    installed_at=lambda: self.at, exec_fn=lambda *a: self.execs.append(a), launcher=["-m", "sampan"],
+                    log=lambda text: None)
+        args.update(kw)
+        return Sync(self.cfg, **args)
+
+    def run_ticks(self, rl, server, seconds=60, step=1):
+        for _ in range(int(seconds / step)):
+            self.clock.t += step
+            rl.tick(server)
+
+
+class SwapTest(Base):
+    def test_a_newer_version_is_taken_after_it_settled_and_the_check_passed(self):
+        rl, server = self.reload(), FakeServer(self.cfg)
+        self.run_ticks(rl, server)
+        self.assertEqual(self.checks, ["0.46.1"])
+        self.assertEqual(len(self.execs), 1)
+        path, argv, env = self.execs[0]
+        self.assertEqual(path, sys.executable)
+        handover = mcp_reload.take_handover({mcp_reload.ENV: env[mcp_reload.ENV]}, os.getpid())
+        self.assertEqual((handover["nonce"], handover["client"], handover["told"], handover["from"]),
+                         ("abcd", "claude-code", {"send": True}, "0.46.0"))
+        self.assertEqual(server.flushed, 1)
+
+    def test_it_does_nothing_before_the_version_has_stayed_the_same(self):
+        rl, server = self.reload(), FakeServer(self.cfg)
+        self.run_ticks(rl, server, 3)
+        self.assertEqual((self.checks, self.execs), ([], []))
+
+    def test_a_target_that_keeps_changing_is_not_taken(self):
+        rl, server = self.reload(), FakeServer(self.cfg)
+        for i in range(60):
+            self.target = f"0.46.{i}"
+            self.run_ticks(rl, server, 1)
+        self.assertEqual((self.checks, self.execs), ([], []))
+
+    def test_an_older_equal_or_unreadable_version_is_never_taken(self):
+        for target in ("0.45.0", "0.46.0", "unknown", "", None, "0.46.0.dev3+gabc"):
+            self.target = target
+            rl, server = self.reload(), FakeServer(self.cfg)
+            self.run_ticks(rl, server)
+        self.assertEqual((self.checks, self.execs), ([], []))
+
+    def test_a_dev_build_is_never_the_one_that_swaps(self):
+        rl, server = self.reload(booted=""), FakeServer(self.cfg)
+        self.run_ticks(rl, server)
+        self.assertEqual(self.execs, [])
+
+    def test_off_by_default_and_only_for_the_listed_profiles(self):
+        for cfg in (dataclasses.replace(self.cfg, mcp_reload=False),
+                    dataclasses.replace(self.cfg, mcp_reload_profiles=("work",))):
+            rl, server = self.reload(), FakeServer(cfg)
+            rl.cfg = cfg
+            self.run_ticks(rl, server)
+        self.assertEqual(self.execs, [])
+        cfg = dataclasses.replace(self.cfg, mcp_reload_profiles=("alice", "work"))
+        rl = self.reload()
+        rl.cfg = cfg
+        self.run_ticks(rl, FakeServer(cfg))
+        self.assertEqual(len(self.execs), 1)
+
+    def test_only_a_registered_claude_code_session_started_by_claude(self):
+        for kw in ({"client_name": "codex-mcp-client"}, {"client_name": None}, {"parent_agent": False},
+                   {"told": None}, {"caller": Caller(None, "", "", None)},
+                   {"caller": Caller("a", "alice", "codex", "%1", id="id-a")},
+                   {"caller": Caller("a", "alice", "claude", "%1")}):
+            rl, server = self.reload(), FakeServer(self.cfg, **kw)
+            self.run_ticks(rl, server)
+        self.assertEqual(self.execs, [])
+
+    def test_a_process_that_was_not_started_as_mcp_serve_never_swaps(self):
+        rl = self.reload(launcher=None)
+        with mock.patch.object(sys, "orig_argv", ["python", "-c", "x"]):
+            self.run_ticks(rl, FakeServer(self.cfg))
+        self.assertEqual(self.execs, [])
+
+    def test_it_waits_while_busy_and_goes_when_idle(self):
+        rl, server = self.reload(), FakeServer(self.cfg, is_quiet=False)
+        self.run_ticks(rl, server, 40)
+        self.assertEqual(self.execs, [])
+        server.is_quiet, server.busy = True, True
+        self.run_ticks(rl, server, 20)
+        self.assertEqual(self.execs, [])
+        server.busy = False
+        self.run_ticks(rl, server, 20)
+        self.assertEqual(len(self.execs), 1)
+
+    def test_a_running_watcher_round_holds_it_back(self):
+        rl, server = self.reload(), FakeServer(self.cfg)
+        with server.round_lock:
+            self.run_ticks(rl, server, 40)
+        self.assertEqual(self.execs, [])
+        self.run_ticks(rl, server, 20)
+        self.assertEqual(len(self.execs), 1)
+
+    def test_a_failed_check_leaves_things_as_they_are_and_is_not_repeated(self):
+        rl, server = self.reload(check="匯入失敗"), FakeServer(self.cfg)
+        self.run_ticks(rl, server, 300)
+        self.assertEqual((len(self.checks), self.execs), (1, []))
+        self.run_ticks(rl, server, 400)  # after the back-off it tries once more
+        self.assertEqual(len(self.checks), 2)
+
+    def test_a_changed_install_starts_the_wait_again(self):
+        rl, server = self.reload(check="x"), FakeServer(self.cfg)
+        self.run_ticks(rl, server, 60)
+        self.assertEqual(len(self.checks), 1)
+        self.at += 5
+        self.run_ticks(rl, server, 60)
+        self.assertEqual(len(self.checks), 2)
+
+    def test_a_failed_exec_keeps_the_process_and_says_so(self):
+        said = []
+
+        def boom(*a):
+            raise OSError("no such file")
+        rl, server = self.reload(exec_fn=boom, log=said.append), FakeServer(self.cfg)
+        self.run_ticks(rl, server)
+        self.assertTrue(any("exec 失敗" in s for s in said), said)
+        self.assertTrue(server.round_lock.acquire(blocking=False))  # the lock was given back
+        self.assertEqual(rl.state, "failed")
+
+    def test_the_steps_are_in_actions_log(self):
+        rl, server = self.reload(), FakeServer(self.cfg)
+        self.run_ticks(rl, server)
+        text = (self.cfg.state_dir / "actions.log").read_text()
+        self.assertIn("換版 0.46.0 → 0.46.1", text)
+
+
+class CheckChildTest(unittest.TestCase):
+    def reload(self, out, rc=0, target="0.46.1"):
+        rl = mcp_reload.Reload(make_env(Path(tempfile.mkdtemp())), launcher=["/x/sampan"], booted="0.46.0")
+        cp = subprocess.CompletedProcess([], rc, stdout=out, stderr="")
+        with mock.patch("subprocess.run", return_value=cp) as run:
+            got = rl._run_check(target)
+        return got, run
+
+    def test_a_good_report_passes(self):
+        got, run = self.reload(json.dumps({"handover": 1, "version": "0.46.1", "problems": []}))
+        self.assertIsNone(got)
+        self.assertEqual(run.call_args.args[0][-2:], ["mcp", "reload-check"])
+
+    def test_every_other_report_is_a_reason_not_to_swap(self):
+        good = {"handover": 1, "version": "0.46.1", "problems": []}
+        for out, rc in ((json.dumps({**good, "handover": 2}), 0), (json.dumps({**good, "version": "0.46.0"}), 0),
+                        (json.dumps({**good, "problems": ["x"]}), 0), ("not json", 0), ("", 0), (json.dumps(good), 1)):
+            got, _ = self.reload(out, rc)
+            self.assertTrue(got, (out, rc))
+
+    def test_a_check_that_cannot_run_or_times_out(self):
+        rl = mcp_reload.Reload(make_env(Path(tempfile.mkdtemp())), launcher=["/x/sampan"], booted="0.46.0")
+        for exc in (OSError("x"), subprocess.TimeoutExpired("x", 1)):
+            with mock.patch("subprocess.run", side_effect=exc):
+                self.assertTrue(rl._run_check("0.46.1"))
+
+    def test_check_reads_the_registry_and_names_a_due_migration(self):
+        cfg = make_env(Path(tempfile.mkdtemp()))
+        got = mcp_reload.check(cfg)
+        self.assertEqual((got["handover"], got["problems"]), (mcp_reload.HANDOVER, []))
+        with mock.patch("sampan.migrate.needed", return_value=True):
+            self.assertTrue(mcp_reload.check(cfg)["problems"])
+
+    def test_check_does_not_write_anything(self):
+        cfg = make_env(Path(tempfile.mkdtemp()))
+        mcp_reload.check(cfg)
+        self.assertFalse(cfg.state_dir.exists() and any(cfg.state_dir.iterdir()))
+
+
+class HandoverTest(unittest.TestCase):
+    def env(self, **over):
+        data = {"v": 1, "pid": os.getpid(), "nonce": "n1", "client": "claude-code", "told": {"send": True}, "mine": ["ab12"],
+                "from": "0.46.0"}
+        data.update(over)
+        return {mcp_reload.ENV: json.dumps(data)}
+
+    def test_it_is_taken_once_and_removed(self):
+        env = self.env()
+        got = mcp_reload.take_handover(env, os.getpid())
+        self.assertEqual((got["nonce"], got["mine"], got["told"]), ("n1", ["ab12"], {"send": True}))
+        self.assertNotIn(mcp_reload.ENV, env)
+        self.assertIsNone(mcp_reload.take_handover(env, os.getpid()))
+
+    def test_another_pid_another_format_or_garbage_is_refused_and_still_removed(self):
+        for env in (self.env(pid=os.getpid() + 1), self.env(v=2), self.env(nonce=5), {mcp_reload.ENV: "{"},
+                    {mcp_reload.ENV: "[]"}):
+            self.assertIsNone(mcp_reload.take_handover(env, os.getpid()))
+            self.assertNotIn(mcp_reload.ENV, env)
+
+    def test_a_malformed_part_is_dropped_not_trusted(self):
+        got = mcp_reload.take_handover(self.env(told="x", client=5, mine=[1, "a"]), os.getpid())
+        self.assertEqual((got["told"], got["client"], got["mine"]), (None, None, ["a"]))
+
+
+class LineReaderTest(unittest.TestCase):
+    def setUp(self):
+        self.r, self.w = os.pipe()
+        self.addCleanup(os.close, self.r)
+        self.rd = mcp_reload.LineReader(self.r)
+
+    def test_lines_timeout_end(self):
+        os.write(self.w, b"a\nb\npart")
+        self.assertEqual((self.rd.readline(0.1), self.rd.readline(0.1)), (b"a\n", b"b\n"))
+        self.assertFalse(self.rd.idle())  # a half line is buffered: not idle
+        self.assertIsNone(self.rd.readline(0.05))
+        os.write(self.w, b"ial\n")
+        self.assertEqual(self.rd.readline(0.1), b"partial\n")
+        self.assertTrue(self.rd.idle())
+        os.write(self.w, b"x")
+        self.assertFalse(self.rd.idle())  # unread bytes in the pipe: not idle
+        os.close(self.w)
+        self.assertEqual((self.rd.readline(0.1), self.rd.readline(0.1)), (b"x", b""))
+
+    def test_reader_of_a_stream_without_a_descriptor_is_the_stream_itself(self):
+        import io
+        text = io.TextIOWrapper(io.BytesIO(b""))
+        self.assertIs(mcp_reload.reader(text), text.buffer)
+
+
+class ServerSideTest(unittest.TestCase):
+    """The server's half: the marks, the refusal of a tool the old list did not mark, the notice after a swap."""
+
+    def server(self, **kw):
+        cfg = make_env(Path(tempfile.mkdtemp()))
+        out = []
+
+        class Out:
+            def write(self, s):
+                out.append(s)
+
+            def flush(self):
+                pass
+        return mcp_server.Server(cfg, mock.MagicMock(), None, Out(), caller=CALLER, parent_agent=True, **kw), out
+
+    def test_tools_list_records_the_marks_the_client_got(self):
+        s, _ = self.server()
+        s._handle_line(req(1, "tools/list"))
+        self.assertTrue(s.told["send"])
+        self.assertFalse(s.told["list_sessions"])
+        self.assertFalse(s.told_old)
+
+    def test_after_a_swap_a_tool_the_old_list_did_not_mark_is_refused_until_the_client_lists_again(self):
+        hand = {"nonce": "n1", "client": "claude-code", "told": {"send": False, "new_session": True}, "mine": [], "from": "0.46.0"}
+        s, _ = self.server(handover=hand)
+        self.assertEqual((s.nonce, s.client_name, s.told_old), ("n1", "claude-code", True))
+        self.assertEqual(s._client_asks("send"), mcp_reload.STALE_LIST)
+        self.assertIsNone(s._client_asks("new_session"))
+        s._handle_line(req(1, "tools/list"))
+        self.assertIsNone(s._client_asks("send"))
+
+    def test_the_new_process_tells_the_client_the_list_may_have_changed(self):
+        hand = {"nonce": "n1", "client": "claude-code", "told": {}, "mine": [], "from": "0.46.0"}
+        s, out = self.server(handover=hand)
+        s._log_swapped()
+        self.assertEqual(json.loads(out[0]), {"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+
+    def test_quiet_means_no_running_tool_and_an_empty_reader(self):
+        class Rd:
+            def __init__(self):
+                self.ok = True
+
+            def idle(self):
+                return self.ok
+        s, _ = self.server()
+        s.stdin = Rd()
+        self.assertTrue(s.quiet())
+        s.stdin.ok = False
+        self.assertFalse(s.quiet())
+        s.stdin.ok = True
+        gate = threading.Event()
+        t = threading.Thread(target=gate.wait)
+        t.start()
+        s._threads = [t]
+        self.assertFalse(s.quiet())
+        gate.set()
+        t.join()
+        self.assertTrue(s.quiet())
+
+    def test_mail_busy_sees_live_mail_to_or_from_this_session_only(self):
+        s, _ = self.server()
+        self.assertFalse(s.mail_busy())
+        with mock.patch("sampan.mcp_server.dispatch.load", return_value=[]), mock.patch("sampan.mcp_server.send.pending", return_value=[]):
+            self.assertFalse(s.mail_busy())
+        mine = mock.MagicMock(id="d1", to_id="id-a", from_id="x", to_name="a", from_kind="session", from_name="q")
+        other = mock.MagicMock(id="d2", to_id="id-z", from_id="id-y", to_name="z", from_kind="session", from_name="y")
+        with mock.patch("sampan.mcp_server.dispatch.load", return_value=[other]), \
+                mock.patch("sampan.mcp_server.send.pending", return_value=["d2"]), \
+                mock.patch("sampan.mcp_server.send.needs_settling", return_value=False):
+            self.assertFalse(s.mail_busy())
+        with mock.patch("sampan.mcp_server.dispatch.load", return_value=[other, mine]), \
+                mock.patch("sampan.mcp_server.send.pending", return_value=["d1", "d2"]), \
+                mock.patch("sampan.mcp_server.send.needs_settling", return_value=False):
+            self.assertTrue(s.mail_busy())
+        with mock.patch("sampan.mcp_server.dispatch.load", side_effect=dispatch.DispatchError("x")):
+            self.assertTrue(s.mail_busy())  # unreadable: busy
+        s.mine = {"dX"}
+        with mock.patch("sampan.mcp_server.dispatch.load", return_value=[mock.MagicMock(id="dX", to_id="", from_id="", to_name="", from_kind="session", from_name="")]), \
+                mock.patch("sampan.mcp_server.send.pending", return_value=[]), mock.patch("sampan.mcp_server.send.needs_settling", return_value=False):
+            self.assertTrue(s.mail_busy())  # a dispatch this server made
+
+
+class RealExecTest(unittest.TestCase):
+    """A real process, real pipes and a real os.execve: the pipes survive, nothing sent around the swap is lost, and the new
+    incarnation takes the handover (it tells the client the list changed) and answers."""
+
+    def start(self, tmp=None):
+        env = {**os.environ, "RELOAD_BOOTED": "0.46.0", "RELOAD_TMP": str(tmp or tempfile.mkdtemp())}
+        env.pop(mcp_reload.ENV, None)
+        proc = subprocess.Popen([sys.executable, "-m", "tests.reload_child"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, env=env, cwd=str(Path(__file__).resolve().parent.parent))
+        self.addCleanup(lambda: (proc.kill(), proc.wait(), proc.stdin.close(), proc.stdout.close(), proc.stderr.close()))
+        lines = queue.Queue()
+        threading.Thread(target=lambda: [lines.put(json.loads(x)) for x in proc.stdout], daemon=True).start()
+        return proc, lines
+
+    def get(self, lines, timeout=20):
+        return lines.get(timeout=timeout)
+
+    def test_the_swap_keeps_the_pipes_and_loses_no_request(self):
+        proc, lines = self.start()
+        proc.stdin.write((init(0) + req(1, "tools/list")).encode())
+        proc.stdin.flush()
+        self.assertEqual(self.get(lines)["id"], 0)
+        self.assertEqual(self.get(lines)["id"], 1)
+        got, sent = [], 0
+        deadline = time.time() + 20
+        changed = False
+        while time.time() < deadline and not changed:  # pings keep coming while the swap is due
+            sent += 1
+            proc.stdin.write(req(100 + sent, "ping").encode())
+            proc.stdin.flush()
+            time.sleep(0.06 + 0.02 * (sent % 3))  # gaps around the child's poll time: some pings land in the swap
+            while not lines.empty():
+                m = lines.get()
+                if m.get("method") == "notifications/tools/list_changed":
+                    changed = True
+                else:
+                    got.append(m["id"])
+        self.assertTrue(changed, "no swap within 20 s")
+        proc.stdin.write(req(999, "tools/list").encode())
+        proc.stdin.flush()
+        while True:
+            m = self.get(lines)
+            got.append(m["id"])
+            if m["id"] == 999:
+                break
+        self.assertEqual(sorted(i for i in got if i != 999), [100 + n for n in range(1, sent + 1)])  # every ping answered once
+        self.assertEqual(len(got), len(set(got)))
+        self.assertIsNone(proc.poll())  # the same process (same pid) is still the one we started
+        proc.stdin.close()
+        self.assertEqual(proc.wait(timeout=20), 0)
+
+    def test_the_new_incarnation_does_not_swap_again(self):
+        proc, lines = self.start()
+        proc.stdin.write((init(0) + req(1, "tools/list")).encode())
+        proc.stdin.flush()
+        self.get(lines), self.get(lines)
+        self.assertEqual(self.get(lines)["method"], "notifications/tools/list_changed")
+        time.sleep(1.5)
+        self.assertTrue(lines.empty())  # no second notice: it did not swap again
+        proc.stdin.close()
+        self.assertEqual(proc.wait(timeout=20), 0)
+        self.assertEqual(proc.stderr.read().decode().count("exec）"), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

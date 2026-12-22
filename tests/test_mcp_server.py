@@ -153,7 +153,7 @@ class ProtocolTest(Base):
                 c = self.serve(Client([init(1, asked)]))
                 r = c.response(1)["result"]
                 self.assertEqual(r["protocolVersion"], answered)
-                self.assertEqual(r["capabilities"], {"tools": {}})
+                self.assertEqual(r["capabilities"], {"tools": {"listChanged": True}})  # 0.46: the swap tells the client the list may have changed
                 self.assertEqual(r["serverInfo"]["name"], "sampan")
 
     def test_the_server_names_the_version_it_started_with_not_the_installed_one(self):

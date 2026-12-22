@@ -102,7 +102,7 @@ class McpSampler(unittest.TestCase):
 
     def test_the_watch_loop_calls_it(self):
         calls = []
-        srv = SimpleNamespace(_stop=SimpleNamespace(wait=lambda _i, it=iter([False, True]): next(it)), sample_resources=lambda: calls.append(1),
+        srv = SimpleNamespace(round_lock=__import__("threading").Lock(), _stop=SimpleNamespace(wait=lambda _i, it=iter([False, True]): next(it)), sample_resources=lambda: calls.append(1),
                               watch_once=lambda: calls.append(2))
         Server._watch(srv, 3)
         self.assertEqual(calls, [1, 2])

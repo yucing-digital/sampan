@@ -1,4 +1,5 @@
 import argparse
+import json
 import os
 import shutil
 import sys
@@ -273,6 +274,7 @@ def build_parser():
     df.add_argument("--sha", help="approve 用：你看過的那一版的完整 sha256（show 會印）")
     mc = sub.add_parser("mcp", help="MCP server：讓 agent 用工具傳訊息給其他 session").add_subparsers(dest="action", required=True)
     mc.add_parser("serve", help="stdio MCP server（由 Claude Code／Codex 啟動，不是給人直接跑的）")
+    mc.add_parser("reload-check", help=argparse.SUPPRESS)  # 0.46: run by a running `mcp serve` before it swaps to this version
     for verb, help_ in (("install", "把 sampan MCP 裝進各啟用的 Claude profile 與 Codex"), ("uninstall", "從各 profile 與 Codex 移除 sampan MCP")):
         mi = mc.add_parser(verb, help=help_)
         mi.add_argument("--dry-run", action="store_true")
@@ -1106,6 +1108,11 @@ def _dispatch(cfg, args):
             return 2
         from .webcmd import cmd_web
         return cmd_web(cfg, run, out, port=args.port, owner=args.as_owner, copy=args.copy)
+    if cmd == "mcp" and args.action == "reload-check":
+        from . import mcp_reload
+        got = mcp_reload.check(cfg)  # read only: no migration here, a migration that is due is one of its findings
+        print(json.dumps(got, ensure_ascii=True))
+        return 0
     if cmd != "doctor":
         # every command that reads or writes state sees the new formats; a failed migration stops it (files as they
         # were). Dispatches (0.17) stop only the commands that use them: save, status, ui… go on after a revert.
@@ -1294,12 +1301,15 @@ def _dispatch(cfg, args):
         ppid = os.getppid()
         caller = mcp_server.identify_caller(cfg, run, ppid)
         parent_agent = mcp_server.parent_is_agent(run, ppid)  # once: our parent does not change
+        from . import mcp_reload
+        handover = mcp_reload.take_handover(os.environ, os.getpid())  # first, so no child ever inherits it
         proto = sys.stdout
         sys.stdout = sys.stderr  # stdout carries only protocol messages: anything printed by accident goes to stderr
         try:
-            return mcp_server.serve(cfg, run, sys.stdin.buffer, proto, caller=caller,
+            return mcp_server.serve(cfg, run, mcp_reload.reader(sys.stdin), proto, caller=caller,
                                     resolve=lambda: mcp_server.lookup_caller(cfg, run, ppid), parent_agent=parent_agent,
-                                    start_of=lambda pid: procs.start_time(pid, run))
+                                    start_of=lambda pid: procs.start_time(pid, run),
+                                    reload=mcp_reload.Reload(cfg, log=mcp_server._log), handover=handover)
         finally:
             sys.stdout = proto
     if cmd == "machine":

@@ -16,6 +16,7 @@
 | `[ui] resource_bar` | 布林，預設 `true`。主列表分隔線右端的資源列（總燈、壓縮、swap、負載、執行中／上限）；`false` 不畫、也不開背景取樣 |
 | `[limits]` | 同時執行的 agent 數量與記憶體保護，**沒寫這一段也用預設值生效**（見下表）。不認得的鍵會忽略（`sampan doctor` 提示）；舊的 `enforce`、`min_sessions` 會報錯並指向 `count_mode`、`pressure_guard`、`min_auto`、`red_floor` |
 | `[mcp] confirm` | 布林，預設 `true`。`sampan mcp serve` 的 `send`、`send_batch`、`new_session`、`cancel_dispatch`、`folder_move`、`resend` 每次都由 agent 自己的權限詢問問你（Claude Code 的權限提示、Codex 的 `approval_mode = "prompt"`）；不確定會先問人的 client 一律拒絕，不跳過。agent 從 Bash 跑 `sampan send`、`sampan send-batch`、`sampan new … --message`、`sampan dispatches cancel`、`sampan dispatches resend` 也被拒絕。`false` 都不問、直接做（照樣記 `actions.log`、可取消）。唯讀的 `list_sessions`、`list_services`、`dispatch_result` 永遠不問；收件用的 `inbox_take`、`reply` 也不經 sampan 問（Claude Code 自己會不會問，看 `sampan mcp install --allow-inbox`） |
+| `[mcp] reload`、`[mcp] reload_profiles` | 0.46：`reload` 布林，預設 `false`；`reload_profiles` 是 profile 名稱的清單，預設空（空的＝所有 profile）。`reload = true` 時，閒置的 `sampan mcp serve` 在升版後自己換成新程式，不用在每個 session 輸入 `/mcp`、Reconnect；只對 Claude Code（Codex 不處理）。細節在下面〈換版後自動換新程式〉。改了在執行中的 `mcp serve` 幾秒內生效（設定檔會重讀），關掉就不再換 |
 | `[update] repo` | 字串，`https://主機/路徑`（不可含 `帳號:token@`、`?`、`#`；不寫就是預設的 GitHub）。`sampan update`、`U` 與 `install.sh` 的更新來源；環境變數 `SAMPAN_REPO` 優先於它。用 `sampan update --set-repo <網址>` 寫入（只有人能跑），第一次 `sampan init` 也可以從 `SAMPAN_REPO` 寫入（預覽裡看得到、問過才寫，`--yes` 不寫）。其他鍵會報錯 |
 | `[dispatches] keep_days` | 非負整數，預設 `90`。已完成（`done`、`failed`、`cancelled`）超過這麼多天的派工會清掉本文：`text`、回覆與每段回覆、每次送達的文字、`extra`；那一列、編號與統計欄位（`text_len`、`reply_len`…）留著，編號也不會再被用，`purged` 記成 1。不再有筆數上限 |
 | `[save] heal_subagent` | `true` 或 `false`，預設 `true`。登記表裡的 Codex 對話若是審查小代理（不是主對話），`sampan save` 會把它改回父對話：只改這一輪沒認出對話、也沒有 codex 在跑的 session，父對話要在 Codex 資料庫裡、沒封存、不是小代理、目錄相同，沒有別列用著，同目錄也沒有別的 codex 在跑；不然不改，只出警告（`sampan doctor` 也會列）。`sampan save --dry-run` 先看。放在 `[save]`，因為檔案裡有 Codex profile 時 `[codex]` 整段不讀 |
@@ -297,7 +298,18 @@ stdio MCP server（每行一則 JSON-RPC 2.0；協定版本 `2025-06-18`，clien
 - 這擋不住自己對 tmux pane 打字的 agent（`tmux send-keys`）。Claude Code 的 sandbox 可以擋，但 sampan 不替你設定。
 - 上層行程檢查只看名稱：它擋得住單純把 JSON-RPC 灌進 `sampan mcp serve` 的 agent，但名稱可以假冒（例如 `exec -a claude`，或叫 claude 的連結），所以跟 `tmux send-keys`、改 `[mcp] confirm` 一樣，擋不住刻意繞過 sampan 的 agent。
 
-## `sampan restart <名稱…>`
+### 換版後自動換新程式（0.46，預設關）
+
+`[mcp] reload = true` 之後，升版時還在跑舊版的 `sampan mcp serve` 會在**確定閒置**時自己換成新版（`exec`：同一個行程，pid、啟動時間、上層行程、stdin／stdout 都不變，Claude Code 不會斷線，對話不丟）。先用 `reload_profiles = ["某個 profile"]` 只開一兩個 profile 試。
+
+- **只有 Claude Code**，而且是 `sampan mcp serve` 的上層行程是 `claude`、登記過的 session。Codex 不看換過的工具清單，不處理；它和不在清單裡的 profile 照舊要 `/mcp` → Reconnect 或重開。
+- **什麼時候換**：新版本比啟動時的版本**新**（降版、同版、開發版都不換；降版仍由 0.45 的清單列出來）、版本和安裝時間靜止約 8 秒（各行程再錯開最多 20 秒）、新版的**自檢**過了，而且這時 (1) 沒有進行中的工具呼叫（含 `wait`），(2) 沒有正在跑的監看輪，(3) stdin 沒有沒讀完的資料，(4) 沒有送給這個 session 或它送出的、還沒結束的派工（排隊、已按門鈴、已取走沒回覆、還欠通知）。忙的時候每幾秒再看一次；一直有訊息進來（1 秒內沒有空檔）就一直不換。
+- **自檢**：舊行程在子行程跑新版的 `sampan mcp reload-check`（隱藏指令，唯讀）：每個模組都 import 得起來、設定與登記表讀得進來、沒有待做的資料遷移（遷移要由一個人跑的 sampan 指令做，自動換不做）、交接格式相同。沒過就不換，舊行程照舊，約 10 分鐘後或安裝有變動時再試。
+- **交接**：環境變數 `SAMPAN_MCP_HANDOVER`（只在 exec 當下放進新行程的環境）帶心跳的 nonce、client 名稱、這個 client 拿到的工具標記和這個 server 自己送出的派工編號。新行程只接受寫著自己 pid 的，讀了立刻從環境拿掉（它的子行程看不到），然後送 `notifications/tools/list_changed` 請 client 重抓工具清單。重抓前，新版才標成要先問人的工具會被拒絕（「這個連線拿到的工具清單沒有要求先問使用者…」），不會讓舊清單繞過核准。
+- **失敗**：exec 失敗（`OSError`）就留在原行程。沒有退路的是 exec 之後才壞掉的情況（自檢就是為了擋它）；Claude Code 下一次呼叫會自動重開 `mcp serve`，撞到的那一次回 `Connection closed`。每一步（等待、自檢失敗與原因、換版、完成、exec 失敗）都寫進 `actions.log`（label `mcp-reload`）和 `mcp serve` 的 stderr。
+- **沒驗證的**：互動畫面（TUI）裡換版的實際表現、換版當下剛好有門鈴（鈴聲寫進輸入框，之後才 `inbox_take`）、`wait=true` 進行中被擋住的情形、Linux、Claude Code 重抓清單後是否照新的 `requiresUserInteraction` 詢問。測試用真的行程、真的管線與 `os.execve` 驗過：換版前後的管線不斷、換版時送進來的請求一個不漏。
+- **降版**：0.45 以前沒有這個功能，行程照舊；設定檔的 `reload`、`reload_profiles` 舊版忽略。
+
 
 重開指定的 session，每筆結果記在 `actions.log`（標籤 `重開`）。分類：登記表裡執行中、`agent_status` 是 `idle`、也不在 sampan 自己所在的 pane 的 → 先 `sampan stop`（逾時 90 秒）再背景接回；已停止的 → 只接回；忙碌中的（`busy`／`working`／`waiting`，原因「忙」）、其他不是 idle 的（原因例如「沒有閒著（unknown）」）、retired、狀態不明、其他狀態、找不到的 → 略過，最後一行印「略過：名稱（原因）…」。接回用 `restore` 的不確認模式，不會主動把你帶進 session；agent 啟動時停在選單（信任目錄等）的，跟 `R` 一樣等選單出現、把問題交給你回答（終端機裡用編號問）；在 sampan 畫面裡選「進去自己操作」就會進到那個 session。可重開與可接回的都沒有時回傳 1；否則回傳 stop 與 restore 中最差的結束碼。
 

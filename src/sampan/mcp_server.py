@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import (
+    actionlog,
     catalog,
     channel,
     channel_local,
@@ -32,6 +33,7 @@ from . import (
     inbox,
     limits,
     machine,
+    mcp_reload,
     remote,
     resources,
     roles,
@@ -473,7 +475,7 @@ class _Round:
 
 class Server:
     def __init__(self, cfg, run, stdin, stdout, *, caller, sleep=time.sleep, clock=time.monotonic, status_fn=None,
-                 snapshot_fn=None, now_fn=_utcnow, resolve=None, parent_agent=False, start_of=None):
+                 snapshot_fn=None, now_fn=_utcnow, resolve=None, parent_agent=False, start_of=None, reload=None, handover=None):
         self.cfg, self.run, self.stdin, self.stdout, self.caller = cfg, run, stdin, stdout, caller
         self.parent_agent = parent_agent  # started by claude / codex (parent_is_agent); False refuses the acting tools
         self.resolve = resolve  # () -> Caller, asked again before every tool that acts or reads a dispatch
@@ -494,6 +496,15 @@ class Server:
         self._write_lock = threading.Lock()
         self._threads = []
         self._stop = threading.Event()
+        # 0.46: swapping to the new code (mcp_reload.py). told: the tool marks the client was given in its last tools/list
+        # (None = never asked); after a swap they are the ones of the OLD code until the client asks again.
+        self.reload = reload
+        self.round_lock = threading.Lock()  # held by the watcher for a whole round: no swap in the middle of one
+        self.told, self.told_old = None, False
+        self.handed = handover
+        if handover:
+            self.nonce, self.client_name, self.told, self.told_old = handover["nonce"], handover["client"], handover["told"], True
+            self.mine = set(handover["mine"])
 
     # --- transport -------------------------------------------------------------------------------------------
 
@@ -518,9 +529,15 @@ class Server:
         if watch_interval is not None:
             watcher = threading.Thread(target=self._watch, args=(watch_interval,), daemon=True, name="sampan-mcp-watch")
             watcher.start()
+        if self.handed:
+            self._log_swapped()
         try:
+            poll = getattr(self.stdin, "poll_s", None)  # a LineReader: the loop also looks, between lines, whether it may swap
             while True:
-                line = self.stdin.readline()
+                line = self.stdin.readline(poll) if poll else self.stdin.readline()
+                if line is None:
+                    self._idle()
+                    continue
                 if not line:
                     break
                 self._handle_line(line)
@@ -532,6 +549,50 @@ class Server:
                 watcher.join()
             self.forget()
         return 0
+
+    def _log_swapped(self):
+        """The first thing the new program does: say so, and tell the client that the tool list may have changed."""
+        _log(f"換版完成：{self.handed['from']} → {boot_version()}（pid {os.getpid()}）")
+        try:
+            actionlog.append(self.cfg, "mcp-reload", [f"換版完成 {self.handed['from']} → {boot_version()}（pid {os.getpid()}）"])
+        except Exception:  # noqa: BLE001
+            pass
+        self._write({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+
+    def _idle(self):
+        if self.reload is None:
+            return
+        try:
+            self.reload.tick(self)
+        except Exception as e:  # noqa: BLE001  a swap that cannot be judged never stops the server
+            _log(f"換版判斷失敗：{e!r}")
+
+    def quiet(self):
+        """Nothing in flight on the main thread's side: no tool call running and nothing unread on stdin."""
+        return not any(t.is_alive() for t in self._threads) and self.stdin.idle()
+
+    def mail_busy(self):
+        """Whether a live message goes to or from this session (a ring, an unanswered or just-answered dispatch, one this
+        server made): a swap waits for it. Unreadable → busy."""
+        me_id, me_name = self.caller.id, self.caller.name
+        try:
+            items = dispatch.load(self.cfg.state_dir, ids=())
+            owed = set(send.pending(self.cfg, items))
+        except (dispatch.DispatchError, OSError):
+            return True
+        for d in items:
+            if d.id in self.mine or ((d.id in owed or send.needs_settling(d, me_id))
+                                     and (d.to_id == me_id or d.from_id == me_id or d.to_name == me_name
+                                          or send.from_session(d, me_name, me_id))):
+                return True
+        return False
+
+    def flush(self):
+        with self._write_lock:
+            try:
+                self.stdout.flush()
+            except (OSError, ValueError):
+                pass
 
     def _handle_line(self, line):
         if isinstance(line, bytes):
@@ -566,7 +627,9 @@ class Server:
         elif method == "ping":
             self._result(rid, {})
         elif method == "tools/list":
-            self._result(rid, {"tools": tools_list(self.cfg.mcp_confirm)})
+            tools = tools_list(self.cfg.mcp_confirm)
+            self.told, self.told_old = {t["name"]: "_meta" in t for t in tools}, False
+            self._result(rid, {"tools": tools})
         elif method == "tools/call":
             name = params.get("name") if isinstance(params, dict) else None
             if name not in TOOL_NAMES:
@@ -587,7 +650,7 @@ class Server:
         self.client_name = name if isinstance(name, str) else None
         self._result(rid, {
             "protocolVersion": asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
-            "capabilities": {"tools": {}},
+            "capabilities": {"tools": {"listChanged": True}},
             "serverInfo": {"name": "sampan", "version": boot_version()},
             "instructions": "sampan 管理 tmux 裡的 Claude Code／Codex session。用 send 傳訊息給另一個 session，"
                             "用 dispatch_result 看回覆。",
@@ -601,6 +664,8 @@ class Server:
         client when the server was not started by an agent (clientInfo is only what the other end says)."""
         if not self.cfg.mcp_confirm or tool not in ACTING_TOOLS:
             return None
+        if self.told_old and not (self.told or {}).get(tool):
+            return mcp_reload.STALE_LIST  # swapped to new code, and the client's list does not mark this tool
         if not self.parent_agent or self.client_name not in ASKING_CLIENTS:
             return NOT_ASKING
         if self.client_name == CODEX:  # Codex asks only when its config.toml says so; read now, the user may change it.
@@ -1443,26 +1508,29 @@ class Server:
 
     def _watch(self, interval):
         while not self._stop.wait(interval):
-            try:
-                self.sample_resources()
-            except Exception as e:  # noqa: BLE001  a reading that fails never stops the watcher
-                _log(f"記憶體取樣失敗：{e!r}")
-            try:
-                self.reloader.maybe()  # a profile added since the server started (0.38)
-            except Exception as e:  # noqa: BLE001  never in the way of the watch itself
-                _log(f"重讀設定失敗：{e!r}")
-            try:
-                self.watch_once()
-            except Exception as e:  # noqa: BLE001  the watcher thread must outlive any one bad pass
-                _log(f"派工監看這一輪失敗：{e!r}")
+            with self.round_lock:  # a swap (mcp_reload) waits for the round to end, and none starts while it swaps
+                try:
+                    self.sample_resources()
+                except Exception as e:  # noqa: BLE001  a reading that fails never stops the watcher
+                    _log(f"記憶體取樣失敗：{e!r}")
+                try:
+                    self.reloader.maybe()  # a profile added since the server started (0.38)
+                except Exception as e:  # noqa: BLE001  never in the way of the watch itself
+                    _log(f"重讀設定失敗：{e!r}")
+                try:
+                    self.watch_once()
+                except Exception as e:  # noqa: BLE001  the watcher thread must outlive any one bad pass
+                    _log(f"派工監看這一輪失敗：{e!r}")
 
 
 def serve(cfg, run, stdin, stdout, *, caller, sleep=time.sleep, clock=time.monotonic, status_fn=None,
-          snapshot_fn=None, now_fn=_utcnow, watch_interval=WATCH_S, resolve=None, parent_agent=False, start_of=None):
+          snapshot_fn=None, now_fn=_utcnow, watch_interval=WATCH_S, resolve=None, parent_agent=False, start_of=None,
+          reload=None, handover=None):
     """Serve MCP on stdin/stdout until stdin closes. Returns 0. resolve: () -> Caller, to look the caller up again
     before each tool that acts or reads a dispatch (`caller` is the identity found at start). parent_agent: the
     server's parent is claude / codex (parent_is_agent, found once at start). start_of: pid -> start time; given, the
-    server writes heartbeats."""
+    server writes heartbeats. reload: a mcp_reload.Reload (the swap to new code when idle), handover: what the process
+    before a swap left (mcp_reload.take_handover)."""
     return Server(cfg, run, stdin, stdout, caller=caller, sleep=sleep, clock=clock, status_fn=status_fn,
                   snapshot_fn=snapshot_fn, now_fn=now_fn, resolve=resolve,
-                  parent_agent=parent_agent, start_of=start_of).serve(watch_interval)
+                  parent_agent=parent_agent, start_of=start_of, reload=reload, handover=handover).serve(watch_interval)

@@ -236,6 +236,8 @@ class Config:
     codex_auto_start: bool = True  # [ui] codex_auto_start: start the Codex daemon when the UI opens
     detach_key: str = "C-q"  # [ui] detach_key: the tmux key that jumps out of a sampan session ("" = none)
     keep_days: int = 90  # [dispatches] keep_days: a finished message older than this loses its text and reply (the row stays)
+    mcp_reload: bool = False  # [mcp] reload: an idle `mcp serve` takes the new code by itself after an upgrade (0.46)
+    mcp_reload_profiles: tuple = ()  # [mcp] reload_profiles: only sessions of these profiles (empty = every profile)
     mcp_confirm: bool = True  # [mcp] confirm: the MCP tools that act are marked, so the agent's own permission prompt asks the user
     limits: Limits = Limits()
     resource_bar: bool = True  # [ui] resource_bar: the memory / load / count line at the bottom right of the main list
@@ -419,6 +421,12 @@ def load_config(path, *, home=None, state_dir=None):
     mcp_confirm = mcp.get("confirm", True)
     if not isinstance(mcp_confirm, bool):
         raise ConfigError(f"[mcp] confirm 要是 true 或 false，目前是 {mcp_confirm!r}")
+    mcp_reload = mcp.get("reload", False)
+    if not isinstance(mcp_reload, bool):
+        raise ConfigError(f"[mcp] reload 要是 true 或 false，目前是 {mcp_reload!r}")
+    reload_profiles = mcp.get("reload_profiles", [])
+    if not isinstance(reload_profiles, list) or not all(isinstance(x, str) and x for x in reload_profiles):
+        raise ConfigError(f"[mcp] reload_profiles 要是 profile 名稱的清單，目前是 {reload_profiles!r}")
     return Config(
         version=1,
         marketplaces=marketplaces,
@@ -435,6 +443,8 @@ def load_config(path, *, home=None, state_dir=None):
         detach_key=detach_key,
         keep_days=keep_days,
         mcp_confirm=mcp_confirm,
+        mcp_reload=mcp_reload,
+        mcp_reload_profiles=tuple(reload_profiles),
         limits=limits,
         resource_bar=resource_bar,
         heal_subagent=heal_subagent,
@@ -665,7 +675,7 @@ def _load_notify(raw, table):
 
 # ---------- 0.38: a running daemon (sampan connect, mcp serve) picks up a changed config.toml ----------
 
-RELOADED = ("profiles", "all_profiles", "implicit_codex", "codex", "notify", "limits", "wake", "tree", "ctx")
+RELOADED = ("mcp_reload", "mcp_reload_profiles", "profiles", "all_profiles", "implicit_codex", "codex", "notify", "limits", "wake", "tree", "ctx")
 SETTLE_S = 2  # a file changed less than this long ago may still be being written: it is read on a later call
 RELOAD_STATE = "connect-config.json"
 
