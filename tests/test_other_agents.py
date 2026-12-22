@@ -1,5 +1,5 @@
 """0.47: Antigravity CLI, Gemini CLI and Copilot CLI are agents, never "a person at the terminal". Process shapes only (nothing is
-started): agy as probed on 1.6.1 (comm is a full path ending in /antigravity), the node ones as their packages install them."""
+started): agy as probed on 1.6.1 (its program is a full path ending in /antigravity; macOS cuts comm to 16 characters, see SpacedTest), the node ones as their packages install them."""
 import dataclasses
 import tempfile
 import unittest
@@ -27,6 +27,15 @@ AGENTS = {
     "copilot, native binary": ("copilot", [(200, 100, "/x/copilot-darwin-arm64/copilot", "copilot --resume")]),
     "copilot by its package path": ("copilot", [(200, 100, "node", "node /x/lib/node_modules/@github/copilot/npm-loader.js")]),
 }
+HOME = "/Users/Jane Doe"
+AGENTS |= {
+    "agy, comm cut by macOS": ("antigravity", [(200, 100, AGY[:16], f"{AGY} --conversation 7f")]),
+    "agy under a home with a space (macOS)": ("antigravity", [(200, 100, HOME + "/", f"{HOME}/.local/bin/agy -c")]),
+    "agy under a home with a space (Linux)": ("antigravity", [(200, 100, "agy", "/home/Jane Doe/.local/bin/agy")]),
+    "gemini under a home with a space": ("gemini", [(200, 100, "node", f"node --no-warnings=DEP0040 {HOME}/.nvm/versions/node/v24/bin/gemini -m x"),
+                                                    (201, 200, HOME + "/", f"{HOME}/.nvm/versions/node/v24/bin/node --max=1 {HOME}/.nvm/versions/node/v24/bin/gemini -m x")]),
+    "copilot under a home with a space": ("copilot", [(200, 100, "node", f"node {HOME}/.nvm/versions/node/v24/bin/copilot")]),
+}
 HELPER = "/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper (Plugin).app/Contents/MacOS/Antigravity Helper (Plugin)"
 PEOPLE = {
     "a plain terminal": [(200, 100, "/bin/zsh", "-zsh")],
@@ -41,6 +50,8 @@ PEOPLE = {
     "a lower-case binary inside an .app": [(200, 100, "/Applications/Antigravity.app/Contents/MacOS/antigravity", "/Applications/Antigravity.app/Contents/MacOS/antigravity")],
     "the Antigravity desktop app (Linux)": [(200, 100, "antigravity", "/usr/share/antigravity/antigravity"),
                                             (201, 200, "antigravity", "/usr/share/antigravity/antigravity --type=utility --utility-sub-type=x")],
+    "an editor on a file named like an agent": [(200, 100, "/usr/bin/vim", "/usr/bin/vim /x/bin/agy")],
+    "a shell with an option before such a file": [(200, 100, "/bin/zsh", "/bin/zsh -x /x/bin/gemini")],
     "a zombie": [(200, 100, AGY, AGY, "Z")],
 }
 
@@ -130,6 +141,22 @@ class CountTest(unittest.TestCase):
     def test_one_started_by_claude_counts_beside_it(self):
         chain = [(200, 100, "claude", "claude"), (201, 200, "/bin/zsh", "zsh"), (202, 201, AGY, AGY)]
         self.assertEqual(self.count(chain, [Pane("a", "%1", 100, "zsh", "/")]).total, 2)
+
+
+class SpacedTest(unittest.TestCase):
+    def test_ps_columns_split_where_the_command_line_begins(self):
+        for line, want in (("/Users/Jane Doe/ /Users/Jane Doe/.local/bin/x 6", ("Jane Doe", "/Users/Jane Doe/.local/bin/x 6")),
+                           ("/bin/zsh         /bin/zsh -c x", ("zsh", "/bin/zsh -c x")), ("/bin/zsh -zsh", ("zsh", "-zsh")),
+                           ("claude claude --resume x", ("claude", "claude --resume x")), ("ps", ("ps", "")),
+                           ("/Applications/Vi /Applications/Visual Studio Code.app/x", ("Vi", "/Applications/Visual Studio Code.app/x"))):
+            run = FakeRunner().on(["ps", "-A"], cp(out=f"  7  1 S {line}\n"))
+            p = list_procs(run)[7]
+            self.assertEqual((p.comm or "Jane Doe", p.args), want)
+
+    def test_the_cut_comm_of_two_programs_in_one_folder_makes_no_desktop_app(self):
+        chain = [(200, 100, "/Users/u/.local/", "/Users/u/.local/bin/agy"), (201, 200, "/Users/u/.local/", "/Users/u/.local/x/tool --type=a")]
+        self.assertEqual(send.lookup_caller(make_env(Path(tempfile.mkdtemp())), runner(chain[:1]), 301).agent, "antigravity")
+        self.assertIsNotNone(other_agents.other_agent(procs := list_procs(runner(chain)), procs[200]))
 
 
 class NameTest(unittest.TestCase):

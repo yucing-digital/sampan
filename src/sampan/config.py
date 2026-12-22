@@ -333,7 +333,7 @@ def load_config(path, *, home=None, state_dir=None):
     for name, p in table(data.get("profiles", {}), "[profiles]").items():
         p = table(p, f"[profiles.{name}]")
         agent = p.get("agent", "claude")
-        if isinstance(agent, str) and agent.strip() and agent not in ("claude", "codex"):
+        if isinstance(agent, str) and agent.strip().lower() not in ("", "claude", "codex"):  # "Codex" is a slip, not another agent
             foreign_profiles[name] = agent  # a newer sampan's: not checked, not used, and left in the file as it is
             continue
         if not isinstance(p.get("config_dir"), str) or not p["config_dir"]:

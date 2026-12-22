@@ -25,7 +25,7 @@ from .channel import (
     opened,
     permission_problem,
 )
-from .registry import RegistryError, load_rows
+from .registry import RegistryError, load_foreign, load_rows
 from .status import State, status_rows_light
 
 LOCAL_CONSENT_VERSION = 1
@@ -114,6 +114,8 @@ def _member_problem(cfg, store, reg, session_id, expect_membership, channel, now
     if m is None or m["channel"] != channel or (expect_membership and m["membership_id"] != expect_membership):
         return _drop("not-joined", REASON_GONE)
     r = reg.get(session_id)
+    if r is None and any(f.id == session_id for f in load_foreign(cfg.registry_path)):
+        return _drop("other", "本機頻道只支援 Claude session")  # not forgotten: its agent is one this version does not know
     if r is None or r.state == "retired":
         store.local_del_member(session_id)  # nothing keeps a retired or forgotten session a member
         return _drop("not-joined", REASON_GONE)

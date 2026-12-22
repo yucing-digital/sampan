@@ -216,6 +216,7 @@ def load_rows(path, *, codex_profile=""):
             help_ = NEWER_HELP if type(version) is int and version > max(READABLE) else "不會覆蓋它；請從 state/history/ 挑一份還原。"
             raise RegistryError(f"{path} 是未知的版本 {version!r}（只認得 1、2、3）。{help_}")
         rows = [_row(s) for s in data["sessions"] if not _is_foreign(s)]
+        held = {s["tmux"] for s in data["sessions"] if _is_foreign(s) and isinstance(s.get("tmux"), str)}
     except (OSError, ValueError, KeyError, TypeError) as e:
         raise RegistryError(f"{path} 無法解析（{e}）。不會覆蓋它；請從 state/history/ 挑一份還原。") from e
     for r in rows:
@@ -223,6 +224,8 @@ def load_rows(path, *, codex_profile=""):
             r.profile = codex_profile
         if r.state not in STATES:
             raise RegistryError(f"{path}：{r.tmux} 的 state 是 {r.state!r}，只能是 {STATES}")
+        if r.tmux in held:  # only a hand-edited file: write_rows would refuse every write, so say it at the read
+            raise RegistryError(f"{path}：{r.tmux} 有兩列，其中一列的 agent 是這版不支援的；請拿掉其中一列")
         if r.agent not in AGENTS:  # an unknown name was left out above: this one is empty or no text
             raise RegistryError(f"{path}：{r.tmux} 的 agent 是 {r.agent!r}，只能是 {AGENTS}")
         if not isinstance(r.session_id, str):
@@ -288,7 +291,10 @@ def write_rows(path, rows, now, history_dir, keep=20, *, machine=""):
     """Replace the registry with rows, plus the rows of unknown agents now in the file, as they are. A row that takes the
     session name of one of those is refused (RegistryError, nothing written): the callers check the name first."""
     path = Path(path)
-    foreign = _foreign_raw(path)
+    try:
+        foreign = [s for s in json.loads(path.read_text())["sessions"] if _is_foreign(s)] if path.exists() else []
+    except (OSError, ValueError, KeyError, TypeError) as e:  # never write without knowing what must be kept
+        raise RegistryError(f"{path} 寫入前讀不回來（{e}），沒有寫入") from e
     held = {s["tmux"] for s in foreign if isinstance(s.get("tmux"), str)}
     if clash := next((r.tmux for r in rows if r.tmux in held), None):
         raise RegistryError(f"{path}：{clash} 是這版不支援的 agent 的 session，不能用同一個名稱登記。沒有寫入")

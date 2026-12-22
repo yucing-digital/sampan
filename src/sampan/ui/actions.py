@@ -11,7 +11,7 @@ from .. import save as save_mod
 from .. import send as send_mod
 from .. import update as update_mod
 from ..prompts import recording
-from ..registry import RegistryError, load_rows
+from ..registry import RegistryError, foreign_named, load_rows
 from ..status import State, status_rows
 from ..tmux import TMUX, Tmux
 from . import folder_actions
@@ -260,6 +260,9 @@ def _retire(cfg, run, out, ask, name, rows, retire_fn, set_state_fn, own_pane):
     a busy one is left alone; when tmux cannot be read nothing is changed, and one that has a tmux session but no agent
     sampan can read (a shell, a trust prompt) goes through retire, which decides (and refuses what it cannot stop)."""
     row = next((r for r in rows if r.name == name), None)
+    if (held := foreign_named(cfg.registry_path, name)) is not None:
+        out(f"❌ {held.refusal()}")
+        return 2
     if row is not None and row.live == "unknown":
         out(f"❌ tmux 讀不到，不知道 {name} 有沒有在跑，什麼都沒改（要只標記請用 sampan retire {name} --no-stop）")
         return 2
@@ -278,6 +281,9 @@ def _retire(cfg, run, out, ask, name, rows, retire_fn, set_state_fn, own_pane):
 
 def _forget(cfg, run, out, ask, name, forget_fn):
     """X: confirm, then remove the row from the registry (the conversation itself is not deleted)."""
+    if (held := foreign_named(cfg.registry_path, name)) is not None:
+        out(f"❌ {held.refusal()}")
+        return 2
     if (_ask(ask, f"從登記表移除 {name}？之後不會再列出，也不會被 R 接回；對話紀錄不刪 (y/N): ") or "").lower() != "y":
         out("已取消")
         return 0

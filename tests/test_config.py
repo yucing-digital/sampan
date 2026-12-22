@@ -87,7 +87,7 @@ class ConfigTest(unittest.TestCase):
         self.assertFalse(cfg.profiles["alice"].disabled)
 
     def test_invalid_profile_keys(self):
-        for extra, msg in (('agent = ""', "agent"), ("agent = 1", "agent"), ("disabled = 1", "disabled"),
+        for extra, msg in (('agent = ""', "agent"), ("agent = 1", "agent"), ('agent = "Codex"', "agent"), ("disabled = 1", "disabled"),
                            ('agent = "codex"\ndefault = true', "default"),
                            ('agent = "codex"\nplugins = []', "plugins")):
             with self.assertRaisesRegex(ConfigError, msg):

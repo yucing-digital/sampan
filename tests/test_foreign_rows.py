@@ -7,10 +7,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from sampan import adopt, catalog, cli, doctor, folders, registry, send, session_run, status
+from sampan import adopt, catalog, channel_local, cli, doctor, folders, registry, send, session_run, status, switch_many
 from sampan.registry import RegistryError, Row, load_foreign, load_rows, write_rows
 from sampan.save import cmd_save
 from sampan.status import State
+from sampan.ui import actions
 from tests.fakes import FakeRunner, cp, pane_line, ps_line
 from tests.helpers import TOML, make_env
 
@@ -71,6 +72,17 @@ class RegistryTest(Base):
         self.assertIn(odd, json.loads(self.path.read_text())["sessions"])
         self.assertEqual((load_foreign(self.path)[0].tmux, load_foreign(self.path)[0].state), ("", "active"))
 
+    def test_a_file_that_cannot_be_read_back_is_not_written_over(self):
+        rows, before = load_rows(self.path), self.path.read_text()
+        with mock.patch.object(Path, "read_text", side_effect=OSError("busy")), self.assertRaisesRegex(RegistryError, "沒有寫入"):
+            self.write(rows)
+        self.assertEqual(self.path.read_text(), before)
+
+    def test_the_same_name_twice_is_a_broken_file_said_at_the_read(self):
+        self.put(KNOWN, {**FOREIGN, "tmux": "mine"})
+        with self.assertRaisesRegex(RegistryError, "mine"):
+            load_rows(self.path)
+
     def test_missing_or_broken_file(self):
         self.assertEqual(load_foreign(self.path.parent / "none.json"), [])
         self.path.write_text("{")
@@ -104,6 +116,21 @@ class NothingReachesItTest(Base):
         self.refused(lambda run, out: session_run.cmd_rename(self.cfg, run, out, "ag", "b"))
         self.refused(lambda run, out: session_run.cmd_rename(self.cfg, run, out, "mine", "ag"))
         self.assertIn("不支援", session_run.check_new(self.cfg, FakeRunner().on(["tmux"], cp(1)), "ag", "claude:alice", tempfile.gettempdir()))
+
+    def test_the_screen_and_a_batch_switch_say_so(self):
+        rows = status.status_rows(self.cfg, self.tmux("ag", "mine"))
+        self.refused(lambda run, out: actions._forget(self.cfg, run, out, mock.Mock(side_effect=AssertionError), "ag", mock.Mock()))
+        self.refused(lambda run, out: actions._retire(self.cfg, run, out, None, "ag", rows, mock.Mock(), mock.Mock(), None))
+        go, skip = switch_many.plan(self.cfg, rows, ["ag"], "work")
+        self.assertEqual((go, skip[0][0]), ([], "ag"))
+        self.assertIn("不支援", skip[0][1])
+
+    def test_a_local_channel_membership_is_not_deleted(self):
+        store = mock.Mock()
+        store.local_member.return_value = {"channel": "c", "membership_id": "m"}
+        v = channel_local._member_problem(self.cfg, store, channel_local._registry(self.cfg), FOREIGN["id"], "m", "c", None)
+        self.assertIsNotNone(v)
+        store.local_del_member.assert_not_called()
 
     def test_stop_without_names_leaves_its_session_alone(self):
         run = self.tmux("ag")  # even when a claude runs in it

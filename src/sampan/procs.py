@@ -31,17 +31,33 @@ class Proc:
         return self.stat.startswith("Z")
 
 
+def _split_command(rest):
+    """(comm, args) of a ps line after its stat. comm is the program as it was started, on macOS cut to 16 characters when it is
+    not the last column, so a folder with a space in it ("/Users/Jane Doe/") would break at the space: such a comm is known by the
+    command line that follows beginning with it."""
+    first, _, args = rest.partition(" ")
+    if first.startswith("/") and not args.lstrip().startswith(first):
+        for m in re.finditer(r"\s+", rest):
+            comm, tail = rest[:m.start()], rest[m.end():]
+            if m.start() > 16:
+                break
+            if " " in comm and tail.startswith(comm):
+                return comm, tail
+    return first, args.lstrip()
+
+
 def list_procs(run):
     r = run(["ps", "-A", "-o", "pid=,ppid=,stat=,comm=,args="])
     if r.returncode != 0:
         return {}
     procs = {}
     for line in r.stdout.splitlines():
-        parts = line.split(None, 4)
+        parts = line.split(None, 3)
         if len(parts) < 4 or not parts[0].isdigit() or not parts[1].isdigit():
             continue
         pid, ppid = int(parts[0]), int(parts[1])
-        procs[pid] = Proc(pid, ppid, parts[2], os.path.basename(parts[3]), parts[4] if len(parts) > 4 else "")
+        comm, args = _split_command(parts[3])
+        procs[pid] = Proc(pid, ppid, parts[2], os.path.basename(comm), args)
     return procs
 
 

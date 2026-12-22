@@ -21,6 +21,9 @@ PACKAGE = re.compile(r"(?:^|/)(@google/gemini-cli|@github/copilot)/")
 PACKAGES = {"@google/gemini-cli": "gemini", "@github/copilot": "copilot"}
 RUNTIMES = frozenset({"node", "nodejs", "bun"})
 VALUE_OPTIONS = frozenset({"-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions", "--env-file"})
+# the same for any of the names, when a folder with a space splits the path. A space followed by "/" or "-" ends the program (its
+# first argument starts there), so `/usr/bin/vim /x/bin/agy` is vim.
+SPACED = re.compile(r"/(?:\S|\s(?![\s/-]))*?/(antigravity|agy|gemini|copilot)(?=\s|$)")
 PROGRAM = re.compile(r"^/.*?/antigravity(?=\s|$)")  # the program of a command line that starts with its full path (it may have spaces)
 BUNDLE = ".app/Contents/MacOS/"
 HELPER = "--type="
@@ -34,6 +37,8 @@ def _parse(p):
     for name in (p.comm, first):
         if name in NAMES:
             return NAMES[name], words[1:]
+    if (m := SPACED.match(p.args)) and first not in RUNTIMES:
+        return NAMES[m.group(1)], p.args[m.end():].split()
     if p.comm not in RUNTIMES and first not in RUNTIMES:
         return None, []
     i = 1
@@ -46,6 +51,8 @@ def _parse(p):
     script = words[i]
     if not script.endswith((".js", ".mjs", ".cjs")):  # a folder with a space splits the path: look up to the first option
         script = " ".join(words[i:]).split(" -", 1)[0]
+        if (m := SPACED.match(script)) and m.group(1) in SCRIPTS:
+            return SCRIPTS[m.group(1)], " ".join(words[i:])[m.end():].split()
     if m := PACKAGE.search(script):
         return PACKAGES[m.group(1)], script[m.end():].split()[1:] + words[i + len(script.split()):]
     return None, []
@@ -56,7 +63,7 @@ def _desktop(procs, p):
     first argument are looked at: a prompt typed on the CLI's command line must not turn it into a desktop app."""
     program = PROGRAM.match(p.args)
     return ((program is not None and BUNDLE in program.group(0)) or _is_helper(p)
-            or any(c.ppid == p.pid and c.comm == p.comm and _is_helper(c) for c in procs.values()))
+            or any(c.ppid == p.pid and _is_helper(c) and _parse(c)[0] == "antigravity" for c in procs.values()))
 
 
 def _is_helper(p):
