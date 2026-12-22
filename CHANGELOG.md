@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-12-23
+
 **Upgrading**: nothing to do first. Without `[pins]` and without a marketplace somebody held by hand, `plugins sync`, `plugins status` and `doctor` do what 0.47 did; only `plugins sync --dry-run` changed (it asks upstream now). Write `[pins]` on a machine after that machine is on 0.48; every machine has its own config file. The registry is unchanged; `TREE_RULES` is unchanged. **Downgrade**: 0.47 ignores `[pins]` and follows the place each profile is held at, so nothing jumps; a source that 0.47 adds to a profile is not held.
 
 ### Added
