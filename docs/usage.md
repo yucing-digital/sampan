@@ -102,6 +102,8 @@
 
 在這個分頁按 `a` 新增來源（問 `owner/repo` 或 git 網址），第二層勾選要加到哪些 profile，儲存時一併寫進 `[marketplaces]`。`u` 對游標那個來源，在每個有它的 profile 跑 `marketplace update`；`U` 對全部來源（先問）。從某個 profile 移除來源時，如果那個 profile 的設定檔清單還列著用它的 plugin，會被拒絕（資訊卡寫「清單還有 N 個 plugin 用它（先在 plugin 頁移掉）」），要先到 plugin 頁移掉那些 plugin，否則一次儲存會悄悄把它們解除安裝。
 
+**有鎖版本（`[pins]`）時**：從畫面加入來源會照鎖定的位置加入。設定檔寫了 `[pins]` 但還沒 sync 時，這個畫面不安裝也不更新那個來源的 plugin，會請你先跑 `sampan plugins sync`。鎖住的 plugin 不會顯示「有新版」。
+
 **為什麼網址裡不能放 token**：sampan 會把來源寫進設定檔，也會原樣傳給 `claude`（指令列與日誌都看得到）。帶帳號或 token 的網址會被拒絕（「網址裡不要放帳號或 token，認證交給 git 的 credential helper」）。私有的 repo 請先設好 git 的 credential helper，來源寫乾淨的網址即可。
 
 **操作紀錄**：畫面上的訊息區只留最後一次操作的結果。真正執行了的操作，它印出的訊息都記在狀態目錄的 `actions.log`（預設 `~/.local/state/sampan/actions.log`，`SAMPAN_STATE_DIR` 可改；只有你讀得到），每行開頭是時間和操作名稱，例如 `[plugin 存檔 …]`、`[重開]`、`[接回]`、`[接手]`、`[new …]`、`[stop]`、`[move …]`、`[來源 …]`、`[forget …]`、`[switch …]`、`[資料夾]`。儲存、`u`／`U`、`r`、來源的新增移除與更新、`R` 重開的每一步（包括「還在跑舊版」的名單）、`X`／`sampan forget`、`P`／`sampan switch`、`R`／`sampan restore`／在已停止的那一列按 Enter 接回（先記選了哪些）、`A`／`sampan adopt` 接手、`n`／`sampan new`、`s`／`sampan stop`、`m`／`sampan move` 都會記，這些操作途中遇到啟動提示（信任目錄等）時你選了什麼也會記（一個操作裡帶著另一個時，例如重開裡的停止與接回，記在外層的名稱下）；`--dry-run` 不記；`sampan doctor` 會列出檔案位置和最後一筆的時間；預覽、「確定？」和取消的操作不記。網址裡的帳號、GitHub token 和 `…TOKEN=` 這類寫法會先遮成 `***`。檔案超過 1 MB 時，舊的會改名成 `actions.log.1`。
@@ -261,6 +263,10 @@ wake = "restore"                    # 選填：停著時用 send 的 restore 叫
 | 讓 agent 用工具傳訊息 | `sampan mcp serve`（MCP server，由 agent 啟動），見「讓 agent 用 sampan」 |
 | 看各 profile 的 plugin 版本 | `sampan plugins status`（互動管理在 ui 按 `p`） |
 | plugin 有新版／拿掉 plugin | 改 `config.toml` 後 `sampan plugins sync`（給腳本用，仍然可用）；`sampan plugins sync --prune --dry-run` 先看要移除什麼 |
+| 只更新一個 plugin | `sampan plugins sync --only <plugin@marketplace>`（可重複；不用設 `[pins]`）：只動它和它的來源，其他 plugin 不動 |
+| 更新前先看 | `sampan plugins sync --dry-run`：每個 plugin 的「目前 → 將會」（版本和 commit），再列出會跑的指令。0.48 起會連到上游查，最多 90 秒；不跑 `claude`、不改 profile，查不到就寫「查不到」 |
+| 把第三方來源鎖在某個版本 | 設定檔的 `[pins]`，再 `sampan plugins sync`（見 [reference.md](reference.md) 的〈`[pins]`〉）；`sampan plugins status` 看鎖在哪 |
+| 解除鎖定 | 從 `[pins]` 拿掉那一行，再由人在一般終端機跑 `sampan plugins sync --unpin <marketplace>`（會更新到最新） |
 | 帳號管理 | `sampan profile list｜add｜rename｜disable｜enable｜forget`（`add <名稱> [--dir D] [--codex]`），見「帳號管理」；ui 裡按 `o` |
 | 讓 sampan 看到 Claude 額度 | `sampan statusline install｜uninstall [--profile P] [--yes]`，見「帳號管理」 |
 

@@ -5,6 +5,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+**Upgrading**: nothing to do first. Without `[pins]` and without a marketplace somebody held by hand, `plugins sync`, `plugins status` and `doctor` do what 0.47 did; only `plugins sync --dry-run` changed (it asks upstream now). Write `[pins]` on a machine after that machine is on 0.48; every machine has its own config file. The registry is unchanged; `TREE_RULES` is unchanged. **Downgrade**: 0.47 ignores `[pins]` and follows the place each profile is held at, so nothing jumps; a source that 0.47 adds to a profile is not held.
+
+### Added
+- **Third-party plugin sources can be held at a version**: `[pins]` in the config, `<marketplace> = "<tag or 40-character commit>"`. `sampan plugins sync` moves each profile there without `marketplace remove` (plugins, options and data stay), after a backup of `settings.json`, and undoes a move that failed. Taking the line out does not let go: a person runs `sampan plugins sync --unpin <marketplace>`. See `docs/en/reference.md`, "`[pins]`".
+- **`sampan plugins sync --only <plugin@marketplace>`** (repeatable) updates only those plugins and their sources, with or without `[pins]`.
+- `sampan plugins sync --dry-run` shows "now → after" for each plugin, version and commit. It reads upstream with git (https and ssh only, no prompts, no checkout, 90 seconds at most); it still runs no `claude` and writes nothing in a profile.
+- `sampan plugins status` shows where sources are held. `sampan doctor` compares the config, both of Claude's files, the clone and the installed files, and names plugins that a pin does not hold because they live in another repo without a commit in the catalog; sync leaves those alone unless named with `--only`.
+
+### Changed
+- The plugin screen adds a source where `[pins]` holds it, and does not install or update from a source that a sync still has to move.
+
 ## [0.47.0] - 2026-12-22
 
 **Upgrading**: nothing to do first. The registry version (3), the config format and the handover of 0.46 are unchanged; `TREE_RULES` is unchanged. A `sampan mcp serve` that is already running keeps the old rules until it is reconnected (`/mcp` → sampan → Reconnect) or, with `[mcp] reload`, has taken this version; commands typed or run in a shell follow the new rules at once. If you run sampan from inside `agy`, `gemini` or `copilot`, person-only commands are refused there from now on: use a terminal of your own. **Downgrade**: 0.46 reads everything 0.47 writes. Only a later version writes rows of another agent, and 0.46 and older refuse a registry that has one.

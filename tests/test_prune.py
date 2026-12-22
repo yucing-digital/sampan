@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from sampan.plugins import cmd_sync, plan_prune, read_state
-from tests.fakes import FakeRunner
+from tests.fakes import FakeRunner, cp
 from tests.helpers import make_env
 from tests.test_plugins import GOOD_KNOWN, write_plugins
 
@@ -96,9 +96,9 @@ class SyncPruneCmdTest(unittest.TestCase):
         self.assertTrue(all(c["env"].get("CLAUDE_CONFIG_DIR") == work_dir for c in calls))
 
     def test_prune_dry_run_lists_without_running(self):
-        r = FakeRunner()
+        r = FakeRunner().on(["git"], cp(128, "", "offline"))
         cmd_sync(self.cfg, r, self.msgs.append, prune=True, dry_run=True)
-        self.assertEqual(r.calls, [])
+        self.assertEqual({c["args"][0] for c in r.calls} - {"git"}, set())  # asks upstream, runs no claude
         self.assertTrue(any("[dry-run]" in m and "uninstall" in m and UA in m for m in self.msgs))
         self.assertTrue(any("[dry-run]" in m and str(self.repo) in m for m in self.msgs))
 

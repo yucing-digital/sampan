@@ -22,7 +22,8 @@ For migration or conversion scripts. A version sampan does not understand is nev
 | `[save] heal_subagent` | `true` or `false`, default `true`. When the registry holds a Codex conversation that is a review subagent (not a main conversation), `sampan save` puts the row back on its parent: only for a session whose conversation this round did not recognise and that has no codex running; the parent has to be in Codex's database, not archived, not a subagent, in the same directory, used by no other row, and no other codex may run in that directory; otherwise nothing is changed and there is one warning (`sampan doctor` lists it too). Look first with `sampan save --dry-run`. It lives in `[save]` because `[codex]` is ignored altogether once the file has a Codex profile |
 | `[codex] enabled` | boolean, default `true`. With no `agent = "codex"` profile, `[codex]` acts in memory as an implicit Codex profile, converted to `[profiles.<name>]` by the first `sampan profile rename / disable / enable / forget / add --codex`; once any `agent = "codex"` profile exists, all of `[codex]` is ignored; `false` means Codex is off (no Codex profile), and forgetting the last Codex profile writes it |
 | `[codex] home` | Codex folder; default `$CODEX_HOME`, else `~/.codex` (only used for the implicit Codex profile) |
-| `[marketplaces] <name> = "owner/repo"` | plugin source: GitHub `owner/repo` or a git URL (`https://…`, `ssh://…`, `git@host:path`, e.g. a self-hosted Gitea). Local directories are not supported |
+| `[marketplaces] <name> = "owner/repo"` | plugin source: GitHub `owner/repo` or a git URL (`https://…`, `ssh://…`, `git@host:path`, e.g. a self-hosted Gitea). Local directories are not supported; no `#ref` here, a version is held in `[pins]` |
+| `[pins] <name> = "<tag or commit>"` | optional (0.48). Holds a source of `[marketplaces]` at a tag or a 40-character commit, see "`[pins]`" below |
 | `[profiles.<name>] config_dir` | required path (`~/` allowed) |
 | `[profiles.<name>] default` | exactly one profile is `true`: it only means "which profile is used when none is named" (`sampan new`, the picker's default) and has **nothing to do with setting `CLAUDE_CONFIG_DIR`**. Whether the variable is set follows `config_dir`: the profile whose `config_dir` is `~/.claude` (compared after resolving) starts without it and keeps its login state in `~/.claude.json`; every other profile always gets `CLAUDE_CONFIG_DIR=<its own config_dir>` and its own `.claude.json` (since 0.18.1; before, the `default` one never got the variable, so moving `default = true` to a profile outside `~/.claude` made it run in `~/.claude` without a word) |
 | `[profiles.<name>] label` | display text, e.g. an account e-mail |
@@ -31,6 +32,31 @@ For migration or conversion scripts. A version sampan does not understand is nev
 | `[profiles.<name>] plugins` | list of `plugin@marketplace`; the marketplace must be in `[marketplaces]` |
 
 Overrides: `SAMPAN_CONFIG` (config file, default `~/.config/sampan/config.toml`), `SAMPAN_STATE_DIR` (state folder, default `~/.local/state/sampan/`).
+
+### `[pins]` (0.48)
+
+```toml
+[pins]
+diagram-design = "ff5f21a83c6d9376c111024d0fa8f375c01627fd"   # a 40-character commit (recommended)
+other-plugins = "v1.2.0"                                       # or a tag; upstream can move a tag
+```
+
+- **Write it after sampan on this machine is on 0.48.** Every machine has its own config file: upgrade and write each on its own. 0.47 and older ignore `[pins]`: a source that is held stays where it is, but one that is added is not held.
+- Then run `sampan plugins sync --dry-run` to see "now → after", and `sampan plugins sync`. It applies to every enabled Claude profile.
+- To move a source, sync edits that profile's `settings.json`: a backup `settings.json.bak-sampan-<time>`, the entry in `extraKnownMarketplaces` taken out, then `claude plugin marketplace add source#ref` puts it back. `marketplace remove` is never used, so plugins, their options and data stay. A failure is undone; if it is killed half-way the old version keeps working and the next sync goes on.
+- **Taking a line out does not let go**: the source stays where it is and sync says so. To go back to not held, at the newest version, a person runs `sampan plugins sync --unpin <name>` in a normal terminal.
+- With a wrong value (a shortened commit, a branch) the plugins of that source are neither installed nor updated; the others are. When `[pins]` is not a table, nothing is.
+- A source with settings sampan does not know, such as `sparsePaths`, is not moved: handle it yourself.
+
+**What a pin does not hold**:
+
+- A plugin that lives outside the marketplace repo when the catalog names no commit (`status` and `doctor` say 「鎖了也沒用」). While its source is held, a normal sync neither installs nor updates it; `--only` with its name does, at its newest version.
+- Anthropic's own marketplaces: Claude takes only a tag or a branch for them, no commit.
+- What a plugin downloads by itself when it runs.
+
+**Held, but the files are wrong**: Claude does not replace the files when the version string is the same, and the commit it records is not always right, so sync and `doctor` compare the files. When they differ they print the commands to uninstall and install again; sampan does not do it by itself, because the plugin's options are lost and a disabled plugin comes back enabled. For a plugin outside the marketplace repo only the recorded commit can be compared.
+
+A held source does not tell you about new versions or security fixes upstream: look from time to time.
 
 ### `[limits]` (0.28)
 

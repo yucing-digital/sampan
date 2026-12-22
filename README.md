@@ -46,6 +46,7 @@ sampan init
 - macOS：新增一個 launchd 排程，每 5 分鐘跑 `sampan save`，只存檔。
 - 升到 0.15 的第一次執行會把登記表與資料夾檔升到新格式，先備份到 `backup-0.15-<時間>/`；升到 0.17 的第一次執行會把派工從 `dispatches.json` 搬進 `dispatches.db`，先備份到 `backup-0.17-<時間>/`（`sampan migrate --revert` 把派工寫回 0.16 讀得懂的格式，降到 0.16 前跑）。
 - 不會動 Claude 的 `settings.json`，除非你自己跑 `sampan init --hook`（或同意修復以前裝的 hook）。
+- 例外：你在設定檔寫了 `[pins]`（鎖住 plugin 來源的版本）時，`sampan plugins sync` 換版本會改 `extraKnownMarketplaces` 的那一項，先備份成 `settings.json.bak-sampan-<時間>`；用 `--unpin` 解鎖時也一樣。
 - 只有你同意時（`sampan mcp install` 問「讓 agent 取信和回覆不用每次按允許？」答 y，或加 `--allow-inbox`），才會在各 Claude profile 的 `settings.json` 的 `permissions.allow` 加上 `mcp__sampan__inbox_take`、`mcp__sampan__reply` 兩項；改之前先備份成 `settings.json.bak-sampan-<時間>`，其他設定不動；`sampan mcp uninstall` 只移除這兩項。
 - 頻道（和別人的 agent 傳訊，見 [docs/hub.md](docs/hub.md)）的 `channel_list`、`channel_send` 要**另外一次同意**（`sampan mcp install` 的第二題，或本人加 `--allow-channel`）才加進 `permissions.allow`；`sampan mcp uninstall` 一併移除。
 - 本機頻道（同一台機器上的 session 互傳，見 [docs/hub.md](docs/hub.md)）的 `local_channel_list`、`local_channel_send` 也要**另外同意，而且逐 profile 各問一次**（`sampan mcp install`，或本人加 `--allow-local-channel --profile <名稱>`）；同意只是防呆，不是邊界。

@@ -348,7 +348,7 @@ def update_plugins(cfg, run, out, pids=None):
              for pid in st.installed if (pids is None or pid in pids) and (why := _loose(cfg.profiles[name], pid))}
     for (name, pid), why in loose.items():
         out(f"⚠ {name}：{pid} 鎖了也沒用：{why}" + ("；略過（要更新就單獨更新它）" if pids is None else "；更新到它現在的最新版"))
-    if pids is None:
+    if pids is None and loose:
         snap = replace(snap, states={n: replace(s, installed={p: v for p, v in s.installed.items() if (n, p) not in loose})
                                      for n, s in snap.states.items()})
     plan = plan_update(snap, pids, held_back(cfg, _only(snap, pids), out))

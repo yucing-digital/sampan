@@ -22,7 +22,8 @@
 | `[save] heal_subagent` | `true` 或 `false`，預設 `true`。登記表裡的 Codex 對話若是審查小代理（不是主對話），`sampan save` 會把它改回父對話：只改這一輪沒認出對話、也沒有 codex 在跑的 session，父對話要在 Codex 資料庫裡、沒封存、不是小代理、目錄相同，沒有別列用著，同目錄也沒有別的 codex 在跑；不然不改，只出警告（`sampan doctor` 也會列）。`sampan save --dry-run` 先看。放在 `[save]`，因為檔案裡有 Codex profile 時 `[codex]` 整段不讀 |
 | `[codex] enabled` | 布林，預設 `true`。沒有任何 `agent = "codex"` 的 profile 時，`[codex]` 在記憶體裡當成一個隱含的 Codex profile，第一次 `sampan profile rename／disable／enable／forget／add --codex` 才轉成 `[profiles.<名稱>]`；只要有任何 `agent = "codex"` 的 profile，整個 `[codex]` 都不再作用；設成 `false` 表示不用 Codex（沒有 Codex profile），forget 最後一個 Codex profile 時會寫入 |
 | `[codex] home` | Codex 資料夾；沒寫時用環境變數 `CODEX_HOME`，再沒有就是 `~/.codex`（只用在隱含的 Codex profile） |
-| `[marketplaces] <名稱> = "owner/repo"` | plugin 來源：GitHub `owner/repo`，或 git 網址（`https://…`、`ssh://…`、`git@host:path`，例如自架的 Gitea）。本機目錄不支援 |
+| `[marketplaces] <名稱> = "owner/repo"` | plugin 來源：GitHub `owner/repo`，或 git 網址（`https://…`、`ssh://…`、`git@host:path`，例如自架的 Gitea）。本機目錄不支援；不能加 `#ref`，要鎖版本寫在 `[pins]` |
+| `[pins] <名稱> = "<tag 或 commit>"` | 選填（0.48）。把 `[marketplaces]` 裡的一個來源鎖在一個 tag 或 40 字的 commit，見下面〈`[pins]`〉 |
 | `[profiles.<名稱>] config_dir` | 必填，字串路徑（可用 `~/`） |
 | `[profiles.<名稱>] default` | 剛好一個 profile 要設 `true`：只代表「沒指定 profile 時用哪個」（`sampan new`、選單的預設），**跟要不要設 `CLAUDE_CONFIG_DIR` 無關**。是否設 `CLAUDE_CONFIG_DIR` 看 `config_dir`：剛好是 `~/.claude`（resolve 之後比對）的 profile 啟動時不設這個變數、登入狀態在 `~/.claude.json`；其他 profile 一律帶 `CLAUDE_CONFIG_DIR=<自己的 config_dir>`、用自己的 `.claude.json`（0.18.1 起；之前 `default` 的那個一律不帶變數，把 `default = true` 搬到不在 `~/.claude` 的 profile 會讓它悄悄跑在 `~/.claude`） |
 | `[profiles.<名稱>] label` | 顯示用，例如帳號 email |
@@ -31,6 +32,31 @@
 | `[profiles.<名稱>] plugins` | 字串清單，每項 `plugin@marketplace`，marketplace 必須在 `[marketplaces]` |
 
 路徑覆寫：環境變數 `SAMPAN_CONFIG`（設定檔，預設 `~/.config/sampan/config.toml`）、`SAMPAN_STATE_DIR`（狀態資料夾，預設 `~/.local/state/sampan/`）。
+
+### `[pins]`（0.48）
+
+```toml
+[pins]
+diagram-design = "ff5f21a83c6d9376c111024d0fa8f375c01627fd"   # 40 字 commit（建議）
+other-plugins = "v1.2.0"                                       # 或 tag；tag 可以被上游移動
+```
+
+- **這台的 sampan 升到 0.48 之後再寫**。設定檔每台各自一份，別台要各自升級、各自寫。0.47 和更舊的版本會忽略 `[pins]`：已經鎖住的來源不會跑掉，但新加入的不會鎖。
+- 寫好後跑 `sampan plugins sync --dry-run` 看「目前 → 將會」，再跑 `sampan plugins sync`。對所有使用中的 Claude profile 生效。
+- sync 換位置時會改那個 profile 的 `settings.json`：先備份成 `settings.json.bak-sampan-<時間>`，拿掉 `extraKnownMarketplaces` 裡那一項，再用 `claude plugin marketplace add 來源#ref` 加回來。不用 `marketplace remove`，所以 plugin、選項和資料都留著。失敗會還原；中途被強制中斷時舊版仍可用，再跑一次 sync 就接著做。
+- **拿掉一行不會解鎖**：來源維持在原本的位置，sync 會提醒。要回到不鎖、更新到最新，由人在一般終端機跑 `sampan plugins sync --unpin <名稱>`。
+- 值寫錯（例如縮短的 commit、分支）時，那個來源的 plugin 不安裝也不更新，其他照常。整個 `[pins]` 不是 table 時，全部都不安裝不更新。
+- 來源設定裡有 `sparsePaths` 這類 sampan 不認得的項目時，不換位置，請自己處理。
+
+**鎖不住的情況**：
+
+- 本體不在 marketplace repo 裡、目錄又沒寫 commit 的 plugin（`status` 和 `doctor` 寫「鎖了也沒用」）。來源有鎖時，一般的 sync 不安裝也不更新它；用 `--only` 指名才做，裝到的是它當時的最新版。
+- Anthropic 官方的 marketplace：Claude 只收 tag 或分支，不收 commit。
+- plugin 執行時自己下載的東西。
+
+**鎖住後裝的內容不對**：版本號相同時，Claude 不會換內容，記錄的 commit 也不一定可靠，所以 sync 和 `doctor` 直接比對檔案。不同時會印出「移除再裝」的指令，sampan 不自動做，因為這個 plugin 的選項會清掉、停用的會變成啟用。本體在外部的只能比對記錄的 commit。
+
+鎖住後不會知道上游有新版或安全修正，要自己定期看。
 
 ### `[limits]`（0.28）
 
