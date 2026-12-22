@@ -65,6 +65,46 @@ def same_source(a, b):
     return valid_source(a) and valid_source(b) and source_key(a) == source_key(b)
 
 
+_COMMIT_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+_SHORT_COMMIT_RE = re.compile(r"^(?=.*[a-fA-F])[0-9a-fA-F]{7,39}$")
+_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/+-]*$")
+
+
+def is_commit(ref):
+    """Whether a marketplace ref is a full commit id."""
+    return isinstance(ref, str) and bool(_COMMIT_RE.match(ref))
+
+
+def parse_pin(value):
+    """(the ref, "") of a [pins] value: a full commit id (lower-cased) or a tag name; (None, reason) for anything else."""
+    if not isinstance(value, str) or not value:
+        return None, f"要寫成 tag 或 40 字的 commit，目前是 {value!r}"
+    if is_commit(value):
+        return value.lower(), ""
+    if _SHORT_COMMIT_RE.match(value):
+        return None, f"{value} 像是縮短的 commit，要寫滿 40 字"
+    if not _TAG_RE.fullmatch(value) or "\n" in value or ".." in value or "//" in value or value.endswith(("/", ".", ".lock")):
+        return None, f"要寫成 tag 或 40 字的 commit，目前是 {value!r}"
+    return value, ""
+
+
+def _load_pins(raw):
+    """[pins] → (pins, problems, error of the whole table). A wrong value never makes the config unreadable (sessions would
+    be stuck with it) and is never read as "not pinned": whoever uses the marketplace asks Config.pin_problem first."""
+    if raw is None:
+        return {}, {}, ""
+    if not isinstance(raw, dict):
+        return {}, {}, f"[pins] 要是 table，目前是 {raw!r}"
+    pins, problems = {}, {}
+    for name, value in raw.items():
+        ref, why = parse_pin(value)
+        if why:
+            problems[name] = f"[pins] {name}：{why}"
+        else:
+            pins[name] = ref
+    return pins, problems, ""
+
+
 @dataclass(frozen=True)
 class Profile:
     name: str
@@ -249,6 +289,14 @@ class Config:
     definitions: DefinitionsCfg = DefinitionsCfg()
     foreign_profiles: dict = field(default_factory=dict)  # {name: agent} of profiles of agents this sampan does not know (0.47)
     update_repo: str | None = None  # [update] repo in its normal form; None when the file does not set one (the default source)
+    pins: dict = field(default_factory=dict)  # [pins] marketplace name -> tag or full commit id (0.48)
+    pin_problems: dict = field(default_factory=dict)  # marketplace name -> why its [pins] value cannot be used
+    pins_error: str = ""  # [pins] as a whole cannot be read
+
+    def pin_problem(self, marketplace):
+        """Why it is not known what this marketplace is pinned to ("" when it is known). Then nothing of it may be added,
+        installed or updated: treating it as not pinned would take the newest version."""
+        return self.pins_error or self.pin_problems.get(marketplace, "")
 
     @property
     def codex_profiles(self):
@@ -431,9 +479,13 @@ def load_config(path, *, home=None, state_dir=None):
     reload_profiles = mcp.get("reload_profiles", [])
     if not isinstance(reload_profiles, list) or not all(isinstance(x, str) and x for x in reload_profiles):
         raise ConfigError(f"[mcp] reload_profiles 要是 profile 名稱的清單，目前是 {reload_profiles!r}")
+    pins, pin_problems, pins_error = _load_pins(data.get("pins"))
     return Config(
         version=1,
         marketplaces=marketplaces,
+        pins=pins,
+        pin_problems=pin_problems,
+        pins_error=pins_error,
         profiles=profiles,
         codex=codex_cfg,
         recent_days=recent_days,

@@ -13,7 +13,19 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
-from . import actionlog, catalog, codex_approval, codex_daemon, launchd, mcp_install, migrate, procs, store, verified
+from . import (
+    actionlog,
+    catalog,
+    codex_approval,
+    codex_daemon,
+    launchd,
+    mcp_install,
+    migrate,
+    pins,
+    procs,
+    store,
+    verified,
+)
 from . import deps as deps_mod
 from . import update as update_mod
 from .claude_state import read_session_files, stale_session_files
@@ -103,7 +115,7 @@ def _not_installed(cfg, p, st):
 
 
 def _plugins(cfg):
-    out = []
+    out = [Check(*item) for item in pins.config_items(cfg)]
     for p in _present(cfg):
         st = read_state(p)
         for name in sorted(st.extra_marketplaces - set(cfg.marketplaces)):
@@ -115,6 +127,7 @@ def _plugins(cfg):
             out.append(Check("fail", f"{p.name}：settings.json 的 extraKnownMarketplaces 有清單外項目 {name}",
                              "從該 profile 的 settings.json 移除"))
         out += _scoped(cfg, p, st)
+        out += [Check(*item) for item in pins.doctor_items(cfg, p, st)]
         out += _not_installed(cfg, p, st)
         for name, repo in sorted(st.marketplaces.items()):
             if name not in cfg.marketplaces:
@@ -126,7 +139,9 @@ def _plugins(cfg):
                                      f"CLAUDE_CONFIG_DIR={p.config_dir} claude plugin marketplace remove {name}"))
             elif not same_source(repo, cfg.marketplaces[name]):
                 out.append(Check("fail", f"{p.name}：marketplace {name} 的來源是 {repo or '本機或不支援的來源'}，應為 {cfg.marketplaces[name]}",
-                                 "直接修 known_marketplaces.json 的 source 再 marketplace update（update 不會改來源）"))
+                                 "直接修 known_marketplaces.json 的 source 再 marketplace update（update 不會改來源）"
+                                 + ("；settings.json 的 extraKnownMarketplaces 要改成一樣（含 ref），不然 plugin 載不了"
+                                    if pins.ref_of(st.known.get(name)) or pins.ref_of(st.declared.get(name)) else "")))
         names_by_repo = {}
         for k, v in st.marketplaces.items():
             if valid_source(v):

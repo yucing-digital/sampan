@@ -1,0 +1,531 @@
+{
+ "fresh": {
+  "rc": 0,
+  "out": [
+   "== alice",
+   "  tools@my-plugins：未裝 → 1.1.0",
+   "  superpowers@claude-plugins-official：未裝 → c2a6b03f190d",
+   "== work",
+   "  tools@my-plugins：未裝 → 1.1.0",
+   "要生效需整個重開該 profile 的 session：sampan stop --profile <p> && sampan restore（不要用 /reload-plugins）"
+  ],
+  "calls": [
+   [
+    "-",
+    "claude",
+    "plugin",
+    "marketplace",
+    "add",
+    "anthropics/claude-plugins-official"
+   ],
+   [
+    "-",
+    "claude",
+    "plugin",
+    "marketplace",
+    "update",
+    "claude-plugins-official"
+   ],
+   [
+    "-",
+    "claude",
+    "plugin",
+    "marketplace",
+    "add",
+    "owner/my-plugins"
+   ],
+   [
+    "-",
+    "claude",
+    "plugin",
+    "marketplace",
+    "update",
+    "my-plugins"
+   ],
+   [
+    "-",
+    "claude",
+    "plugin",
+    "install",
+    "tools@my-plugins",
+    "--scope",
+    "user"
+   ],
+   [
+    "-",
+    "claude",
+    "plugin",
+    "install",
+    "superpowers@claude-plugins-official",
+    "--scope",
+    "user"
+   ],
+   [
+    "work",
+    "claude",
+    "plugin",
+    "marketplace",
+    "add",
+    "owner/my-plugins"
+   ],
+   [
+    "work",
+    "claude",
+    "plugin",
+    "marketplace",
+    "update",
+    "my-plugins"
+   ],
+   [
+    "work",
+    "claude",
+    "plugin",
+    "install",
+    "tools@my-plugins",
+    "--scope",
+    "user"
+   ]
+  ],
+  "status": [
+   "plugin                                        alice           work            ",
+   "superpowers@claude-plugins-official           c2a6b03f190d    —               ",
+   "tools@my-plugins                              1.1.0           1.1.0           ",
+   "（+ = 裝了但不在清單；✗ = 清單有但沒裝）"
+  ],
+  "doctor": [
+   [
+    "ok",
+    "plugin 與 marketplace 設定符合清單",
+    ""
+   ]
+  ],
+  "settings": [
+   {
+    "extraKnownMarketplaces": {
+     "claude-plugins-official": {
+      "source": {
+       "source": "github",
+       "repo": "anthropics/claude-plugins-official"
+      }
+     },
+     "my-plugins": {
+      "source": {
+       "source": "github",
+       "repo": "owner/my-plugins"
+      }
+     }
+    },
+    "enabledPlugins": {
+     "tools@my-plugins": true,
+     "superpowers@claude-plugins-official": true
+    }
+   },
+   {
+    "extraKnownMarketplaces": {
+     "my-plugins": {
+      "source": {
+       "source": "github",
+       "repo": "owner/my-plugins"
+      }
+     }
+    },
+    "enabledPlugins": {
+     "tools@my-plugins": true
+    }
+   }
+  ]
+ },
+ "update": {
+  "rc": 0,
+  "out": [
+   "== alice",
+   "  tools@my-plugins：1.0.0 → 1.1.0",
+   "  superpowers@claude-plugins-official：c00dbbc9dadf → c2a6b03f190d",
+   "== work",
+   "  tools@my-plugins：1.0.0 → 1.1.0",
+   "要生效需整個重開該 profile 的 session：sampan stop --profile <p> && sampan restore（不要用 /reload-plugins）"
+  ],
+  "calls": [
+   [
+    "-",
+    "claude",
+    "plugin",
+    "marketplace",
+    "update",
+    "claude-plugins-official"
+   ],
+   [
+    "-",
+    "claude",
+    "plugin",
+    "marketplace",
+    "update",
+    "my-plugins"
+   ],
+   [
+    "-",
+    "claude",
+    "plugin",
+    "update",
+    "tools@my-plugins",
+    "--scope",
+    "user"
+   ],
+   [
+    "-",
+    "claude",
+    "plugin",
+    "update",
+    "superpowers@claude-plugins-official",
+    "--scope",
+    "user"
+   ],
+   [
+    "work",
+    "claude",
+    "plugin",
+    "marketplace",
+    "update",
+    "my-plugins"
+   ],
+   [
+    "work",
+    "claude",
+    "plugin",
+    "update",
+    "tools@my-plugins",
+    "--scope",
+    "user"
+   ]
+  ],
+  "status": [
+   "plugin                                        alice           work            ",
+   "superpowers@claude-plugins-official           c2a6b03f190d    —               ",
+   "tools@my-plugins                              1.1.0           1.1.0           ",
+   "（+ = 裝了但不在清單；✗ = 清單有但沒裝）"
+  ],
+  "doctor": [
+   [
+    "ok",
+    "plugin 與 marketplace 設定符合清單",
+    ""
+   ]
+  ],
+  "settings": [
+   {
+    "extraKnownMarketplaces": {
+     "claude-plugins-official": {
+      "source": {
+       "source": "github",
+       "repo": "anthropics/claude-plugins-official"
+      }
+     },
+     "my-plugins": {
+      "source": {
+       "source": "github",
+       "repo": "owner/my-plugins"
+      }
+     }
+    },
+    "enabledPlugins": {
+     "tools@my-plugins": true,
+     "superpowers@claude-plugins-official": true
+    }
+   },
+   {
+    "extraKnownMarketplaces": {
+     "my-plugins": {
+      "source": {
+       "source": "github",
+       "repo": "owner/my-plugins"
+      }
+     }
+    },
+    "enabledPlugins": {
+     "tools@my-plugins": true
+    }
+   }
+  ]
+ },
+ "one profile": {
+  "rc": 0,
+  "out": [
+   "== work",
+   "  tools@my-plugins：1.0.0 → 1.1.0",
+   "要生效需整個重開該 profile 的 session：sampan stop --profile <p> && sampan restore（不要用 /reload-plugins）"
+  ],
+  "calls": [
+   [
+    "work",
+    "claude",
+    "plugin",
+    "marketplace",
+    "update",
+    "my-plugins"
+   ],
+   [
+    "work",
+    "claude",
+    "plugin",
+    "update",
+    "tools@my-plugins",
+    "--scope",
+    "user"
+   ]
+  ],
+  "status": [
+   "plugin                                        alice           work            ",
+   "superpowers@claude-plugins-official           c00dbbc9dadf    —               ",
+   "tools@my-plugins                              1.0.0           1.1.0             ← 版本不一致",
+   "（+ = 裝了但不在清單；✗ = 清單有但沒裝）"
+  ],
+  "doctor": [
+   [
+    "ok",
+    "plugin 與 marketplace 設定符合清單",
+    ""
+   ]
+  ],
+  "settings": [
+   {
+    "extraKnownMarketplaces": {
+     "claude-plugins-official": {
+      "source": {
+       "source": "github",
+       "repo": "anthropics/claude-plugins-official"
+      }
+     },
+     "my-plugins": {
+      "source": {
+       "source": "github",
+       "repo": "owner/my-plugins"
+      }
+     }
+    },
+    "enabledPlugins": {
+     "tools@my-plugins": true,
+     "superpowers@claude-plugins-official": true
+    }
+   },
+   {
+    "extraKnownMarketplaces": {
+     "my-plugins": {
+      "source": {
+       "source": "github",
+       "repo": "owner/my-plugins"
+      }
+     }
+    },
+    "enabledPlugins": {
+     "tools@my-plugins": true
+    }
+   }
+  ]
+ },
+ "undeclared": {
+  "rc": 0,
+  "out": [
+   "== alice",
+   "  tools@my-plugins：1.0.0 → 1.1.0",
+   "  superpowers@claude-plugins-official：c00dbbc9dadf → c2a6b03f190d",
+   "== work",
+   "  tools@my-plugins：1.0.0 → 1.1.0",
+   "要生效需整個重開該 profile 的 session：sampan stop --profile <p> && sampan restore（不要用 /reload-plugins）"
+  ],
+  "calls": [
+   [
+    "-",
+    "claude",
+    "plugin",
+    "marketplace",
+    "update",
+    "claude-plugins-official"
+   ],
+   [
+    "-",
+    "claude",
+    "plugin",
+    "marketplace",
+    "update",
+    "my-plugins"
+   ],
+   [
+    "-",
+    "claude",
+    "plugin",
+    "update",
+    "tools@my-plugins",
+    "--scope",
+    "user"
+   ],
+   [
+    "-",
+    "claude",
+    "plugin",
+    "update",
+    "superpowers@claude-plugins-official",
+    "--scope",
+    "user"
+   ],
+   [
+    "work",
+    "claude",
+    "plugin",
+    "marketplace",
+    "update",
+    "my-plugins"
+   ],
+   [
+    "work",
+    "claude",
+    "plugin",
+    "update",
+    "tools@my-plugins",
+    "--scope",
+    "user"
+   ]
+  ],
+  "status": [
+   "plugin                                        alice           work            ",
+   "superpowers@claude-plugins-official           c2a6b03f190d    —               ",
+   "tools@my-plugins                              1.1.0           1.1.0           ",
+   "（+ = 裝了但不在清單；✗ = 清單有但沒裝）"
+  ],
+  "doctor": [
+   [
+    "ok",
+    "plugin 與 marketplace 設定符合清單",
+    ""
+   ]
+  ],
+  "settings": [
+   {
+    "extraKnownMarketplaces": {
+     "claude-plugins-official": {
+      "source": {
+       "source": "github",
+       "repo": "anthropics/claude-plugins-official"
+      }
+     },
+     "my-plugins": {
+      "source": {
+       "source": "github",
+       "repo": "owner/my-plugins"
+      }
+     }
+    },
+    "enabledPlugins": {
+     "tools@my-plugins": true,
+     "superpowers@claude-plugins-official": true
+    }
+   },
+   {
+    "enabledPlugins": {
+     "tools@my-plugins": true
+    }
+   }
+  ]
+ },
+ "problems and prune": {
+  "rc": 1,
+  "out": [
+   "== alice",
+   "  superpowers@claude-plugins-official：c00dbbc9dadf → c2a6b03f190d",
+   "== work",
+   "  ⚠ 清單外的 marketplace：stray",
+   "  ⚠ 清單外但已啟用：a@b",
+   "  移除：marketplace remove stray",
+   "要生效需整個重開該 profile 的 session：sampan stop --profile <p> && sampan restore（不要用 /reload-plugins）",
+   "  ❌ alice：claude plugin update tools@my-plugins --scope user 失敗：boom",
+   "  ❌ work：marketplace my-plugins 的來源是 someone/else，清單要求 owner/my-plugins；不自動改（見 sampan doctor），這個 marketplace 的 plugin 這次略過"
+  ],
+  "calls": [
+   [
+    "-",
+    "claude",
+    "plugin",
+    "marketplace",
+    "update",
+    "claude-plugins-official"
+   ],
+   [
+    "-",
+    "claude",
+    "plugin",
+    "marketplace",
+    "update",
+    "my-plugins"
+   ],
+   [
+    "-",
+    "claude",
+    "plugin",
+    "update",
+    "tools@my-plugins",
+    "--scope",
+    "user"
+   ],
+   [
+    "-",
+    "claude",
+    "plugin",
+    "update",
+    "superpowers@claude-plugins-official",
+    "--scope",
+    "user"
+   ],
+   [
+    "work",
+    "claude",
+    "plugin",
+    "marketplace",
+    "remove",
+    "stray"
+   ]
+  ],
+  "status": [
+   "plugin                                        alice           work            ",
+   "superpowers@claude-plugins-official           c2a6b03f190d    —               ",
+   "tools@my-plugins                              1.0.0           1.0.0           ",
+   "（+ = 裝了但不在清單；✗ = 清單有但沒裝）"
+  ],
+  "doctor": [
+   [
+    "fail",
+    "work：marketplace my-plugins 的來源是 someone/else，應為 owner/my-plugins",
+    "直接修 known_marketplaces.json 的 source 再 marketplace update（update 不會改來源）"
+   ]
+  ],
+  "settings": [
+   {
+    "extraKnownMarketplaces": {
+     "claude-plugins-official": {
+      "source": {
+       "source": "github",
+       "repo": "anthropics/claude-plugins-official"
+      }
+     },
+     "my-plugins": {
+      "source": {
+       "source": "github",
+       "repo": "owner/my-plugins"
+      }
+     }
+    },
+    "enabledPlugins": {
+     "tools@my-plugins": true,
+     "superpowers@claude-plugins-official": true
+    }
+   },
+   {
+    "extraKnownMarketplaces": {
+     "my-plugins": {}
+    },
+    "enabledPlugins": {
+     "tools@my-plugins": true,
+     "a@b": true
+    }
+   }
+  ]
+ }
+}

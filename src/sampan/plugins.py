@@ -4,6 +4,7 @@ import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import pins
 from .config import claude_added, redact, same_source, strip_credentials
 
 
@@ -17,6 +18,9 @@ class ProfilePluginState:
     scoped: list = field(default_factory=list)  # [(plugin id, scope, projectPath)], installs other than user scope
     commits: dict = field(default_factory=dict)  # plugin id -> gitCommitSha of the user-scope entry
     market_info: dict = field(default_factory=dict)  # marketplace name -> {"updated": lastUpdated or None, "auto": autoUpdate or None}
+    known: dict = field(default_factory=dict)  # marketplace name -> its `source` object in known_marketplaces.json as it is (a URL may hold credentials: never print it)
+    declared: dict = field(default_factory=dict)  # the same of settings.json extraKnownMarketplaces; {} for an entry without one
+    paths: dict = field(default_factory=dict)  # plugin id -> installPath of the user-scope entry
 
 
 def _json(path):
@@ -37,29 +41,38 @@ def source_of(src):
     return None
 
 
+def _source(entry):
+    src = entry.get("source") if isinstance(entry, dict) else None
+    return src if isinstance(src, dict) else {}
+
+
 def read_state(profile):
     pd = Path(profile.config_dir) / "plugins"
-    installed, project_scoped, scoped, commits = {}, [], [], {}
+    installed, project_scoped, scoped, commits, paths = {}, [], [], {}, {}
     for pid, entries in ((_json(pd / "installed_plugins.json") or {}).get("plugins") or {}).items():
         for e in entries:
             if e.get("scope") == "user":
                 installed[pid] = str(e.get("version") or "?")
                 if e.get("gitCommitSha"):
                     commits[pid] = str(e["gitCommitSha"])
+                if isinstance(e.get("installPath"), str):
+                    paths[pid] = e["installPath"]
             else:
                 where = f" {e['projectPath']}" if e.get("projectPath") else ""
                 project_scoped.append(f"{pid}（{e.get('scope')}{where}）")
                 scoped.append((pid, e.get("scope"), e.get("projectPath")))
-    marketplaces, market_info = {}, {}
+    marketplaces, market_info, known = {}, {}, {}
     for name, v in (_json(pd / "known_marketplaces.json") or {}).items():
         v = v if isinstance(v, dict) else {}
         marketplaces[name] = source_of(v.get("source") or {})
+        known[name] = _source(v)
         upd, auto = v.get("lastUpdated"), v.get("autoUpdate")
         market_info[name] = {"updated": upd if isinstance(upd, str) else None, "auto": auto if isinstance(auto, bool) else None}
     settings = _json(Path(profile.config_dir) / "settings.json") or {}
     enabled = {k for k, v in (settings.get("enabledPlugins") or {}).items() if v}
-    extra = set((settings.get("extraKnownMarketplaces") or {}).keys())
-    return ProfilePluginState(installed, project_scoped, enabled, marketplaces, extra, scoped, commits, market_info)
+    extras = settings.get("extraKnownMarketplaces") or {}
+    return ProfilePluginState(installed, project_scoped, enabled, marketplaces, set(extras.keys()), scoped, commits, market_info,
+                              known, {name: _source(v) for name, v in extras.items()}, paths)
 
 
 def missing_dir_message(profile):
@@ -95,7 +108,7 @@ def status_lines(cfg):
             continue
         for x in st.project_scoped:
             lines.append(f"⚠ {p.name}：project scope 安裝 {x}")
-    return lines
+    return lines + pins.status_lines(cfg, {n: s for n, s in states.items() if n not in missing})
 
 
 def cmd_plugins_status(cfg, out):
