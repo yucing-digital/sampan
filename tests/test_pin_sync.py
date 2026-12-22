@@ -4,6 +4,7 @@ import stat
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from sampan import cli
 from sampan.config import load_config
@@ -425,6 +426,70 @@ class UnpinTest(Base):
         self.assertEqual(ask("--unpin", M), "sampan plugins sync --unpin")
         self.assertIsNone(ask())
         self.assertIsNone(ask("--unpin", M, "--dry-run"))
+
+
+class OnlyTest(Base):
+    """--only works with and without [pins]; it is what a release of one plugin is rolled out with."""
+
+    def test_without_pins(self):
+        self.repos[0].head = OLD
+        self.sync(profile=None)
+        self.repos[0].head = NEW
+        official = json.dumps(read_state(self.cfg.profiles["alice"]).known["claude-plugins-official"])
+        self.assertEqual(self.cfg.pins, {})
+        self.assertEqual(self.sync(profile=None, only=(TOOLS,)), 0)
+        self.assertEqual(self.words(), [f"marketplace update {M}", f"update {TOOLS} --scope user"] * 2)
+        self.assertEqual(self.body(), "new")
+        alice = read_state(self.cfg.profiles["alice"])
+        self.assertEqual((alice.installed[TOOLS], json.dumps(alice.known["claude-plugins-official"])), ("2.0.0", official))
+        self.assertEqual((self.state().commits[OTHER], self.refs(), self.backups()), (OLD, (None, None), []))
+
+    def test_without_pins_through_the_command(self):
+        self.repos[0].head = OLD
+        self.sync()
+        self.repos[0].head = NEW
+        self.run_.calls.clear()
+        args = cli.build_parser().parse_args(["plugins", "sync", "--profile", "work", "--only", TOOLS, "--only", TOOLS])
+        with mock.patch.object(cli, "run", self.run_), mock.patch.object(cli, "out", self.out.append):
+            self.assertEqual(cli._dispatch(self.cfg, args), 0)
+        self.assertEqual(self.words(), [f"marketplace update {M}", f"update {TOOLS} --scope user"])
+        self.assertEqual(self.body(), "new")
+
+    def test_two(self):
+        self.sync()
+        self.sync(only=(TOOLS, OTHER))
+        self.assertEqual(len(self.words()), 3)
+
+    def test_installs_when_missing(self):
+        self.assertEqual(self.sync(only=(TOOLS,)), 0)
+        self.assertEqual(set(self.state().installed), {TOOLS})
+
+    def test_with_a_pin_the_others_stay(self):
+        self.sync()
+        self.pins(my_plugins=OLD)
+        before = self.state()
+        self.assertEqual(self.sync(only=(TOOLS,)), 0)
+        after = self.state()
+        self.assertEqual((self.body(), after.commits[OTHER], after.paths[OTHER]), ("old", before.commits[OTHER], before.paths[OTHER]))
+        self.assertIn(f"同來源的 {OTHER} 還停在", self.text())
+
+    def test_other_pins_wait(self):
+        self.sync(profile="alice")
+        self.pins(claude_plugins_official=OLD)
+        self.sync(profile="alice", only=(TOOLS,))
+        self.assertFalse([w for w in self.words() if "official" in w])
+
+    def test_not_listed(self):
+        self.assertEqual(self.sync(only=("x@y",)), 2)
+        self.assertEqual(self.sync(only=("superpowers@claude-plugins-official",)), 2)
+        self.assertEqual(self.run_.calls, [])
+        self.assertEqual(self.sync(profile=None, only=("superpowers@claude-plugins-official",)), 0)
+        self.assertIn("清單沒有指定的 plugin", self.text())
+
+    def test_not_together(self):
+        for kw in ({"prune": True}, {"unpin": (M,)}):
+            self.assertEqual(self.sync(only=(TOOLS,), **kw), 2)
+        self.assertEqual(self.run_.calls, [])
 
 
 class ScreenTest(Base):

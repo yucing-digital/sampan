@@ -298,6 +298,8 @@ def build_parser():
     sy.add_argument("--dry-run", action="store_true")
     sy.add_argument("--prune", action="store_true",
                     help="也移除清單外的 plugin／marketplace 與 local scope 的重複安裝（先用 --dry-run 看）")
+    sy.add_argument("--only", action="append", metavar="PLUGIN@MARKETPLACE",
+                    help="只更新這個 plugin 和它的來源，其他都不動（可重複）")
     sy.add_argument("--unpin", action="append", metavar="MARKETPLACE",
                     help="讓已從 [pins] 拿掉的來源回到不鎖並更新到最新（可重複；只處理它和用到它的 plugin；只有人能跑）")
     sub.add_parser("doctor", help="檢查已知的設定問題")
@@ -1510,7 +1512,7 @@ def _dispatch(cfg, args):
         if args.action == "status":
             return plugins.cmd_plugins_status(cfg, out)
         return plugins.cmd_sync(cfg, run, out, profile=args.profile, dry_run=args.dry_run, prune=args.prune,
-                                unpin=tuple(args.unpin or ()))
+                                unpin=tuple(args.unpin or ()), only=tuple(dict.fromkeys(args.only or ())))
     if cmd == "profile":
         from . import profile_ops
         if args.action == "list":

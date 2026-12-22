@@ -125,13 +125,16 @@ class SyncPlan:
     warnings: list
 
 
-def make_plan(cfg, profile, state, *, unpin=()):
-    """What sync does with one profile. unpin: only these marketplaces and the listed plugins from them."""
+def make_plan(cfg, profile, state, *, unpin=(), only=()):
+    """What sync does with one profile. unpin: only these marketplaces and the listed plugins from them; only: only
+    these plugins and their marketplaces."""
     errors, warnings, markets, blocked = [], [], [], set()
-    wanted = [pid for pid in profile.plugins if not unpin or _mkt(pid) in unpin]
+    wanted = [pid for pid in profile.plugins if (not unpin or _mkt(pid) in unpin) and (not only or pid in only)]
     used = {_mkt(pid) for pid in wanted}
     if unpin:
         names = used | {m for m in unpin if m in state.marketplaces or pins.ref_of(state.declared.get(m))}
+    elif only:
+        names = used
     else:  # a pinned marketplace the profile has but does not use follows too, or doctor would ask for it forever
         names = used | {m for m in state.marketplaces if m in cfg.marketplaces and (m in cfg.pins or cfg.pin_problem(m))}
     for m in sorted(names):
@@ -153,7 +156,7 @@ def make_plan(cfg, profile, state, *, unpin=()):
                 warnings.append(f"{m} 鎖在 {pins.short(d.ref)}，但 [pins] 沒寫；維持鎖著。"
                                 f"要回到不鎖，在一般終端機跑 sampan plugins sync --unpin {m}")
             markets.append((m, d, m in used))
-    if not unpin:
+    if not unpin and not only:
         for m in sorted(set(state.marketplaces) - set(cfg.marketplaces)):
             if not claude_added(m, state.marketplaces[m]):
                 warnings.append(f"清單外的 marketplace：{m}")
@@ -215,12 +218,16 @@ def plan_prune(cfg, profile, state):
     return cmds, skipped
 
 
-def _refusal(cfg, unpin, prune):
+def _refusal(cfg, targets, unpin, only, prune):
     """Why this sync cannot start at all, or None."""
     if cfg.pins_error:
         return f"{cfg.pins_error}；改好前不安裝也不更新任何 plugin"
-    if unpin and prune:
-        return "--unpin 和 --prune 不能一起用"
+    given = [name for name, value in (("--only", only), ("--unpin", unpin), ("--prune", prune)) if value]
+    if len(given) > 1:
+        return f"{' 和 '.join(given)} 不能一起用"
+    for pid in only:
+        if not any(pid in p.plugins for p in targets):
+            return f"{pid} 不在{'這個 profile' if len(targets) == 1 else '任何 profile'} 的 plugins 清單（要寫成 plugin@marketplace）"
     for m in unpin:
         if m not in cfg.marketplaces:
             return f"[marketplaces] 沒有 {m}"
@@ -285,14 +292,14 @@ def _dry_run(cfg, state, plan, out):
         out(f"  [dry-run] {shlex.join(plugin_command(state, pid))}")
 
 
-def cmd_sync(cfg, run, out, *, profile=None, dry_run=False, prune=False, unpin=()):
+def cmd_sync(cfg, run, out, *, profile=None, dry_run=False, prune=False, unpin=(), only=()):
     if profile is not None and profile not in cfg.profiles:
         out(f"❌ 未知的 profile：{profile}")
         return 2
-    if why := _refusal(cfg, unpin, prune):
+    targets = [cfg.profiles[profile]] if profile else list(cfg.profiles.values())
+    if why := _refusal(cfg, targets, unpin, only, prune):
         out(f"❌ {why}")
         return 1 if cfg.pins_error else 2
-    targets = [cfg.profiles[profile]] if profile else list(cfg.profiles.values())
     up = upstream.Upstream(run)
     failures, changed = [], False
     for m in sorted((set(cfg.pins) | set(cfg.pin_problems)) - set(cfg.marketplaces)):
@@ -304,7 +311,10 @@ def cmd_sync(cfg, run, out, *, profile=None, dry_run=False, prune=False, unpin=(
             out(missing_dir_message(p))
             continue
         before = read_state(p)
-        plan = make_plan(cfg, p, before, unpin=unpin)
+        if only and not set(only) & set(p.plugins):
+            out("  清單沒有指定的 plugin，略過")
+            continue
+        plan = make_plan(cfg, p, before, unpin=unpin, only=only)
         failures += [f"{p.name}：{e}" for e in plan.errors]
         for w in plan.warnings:
             out(f"  ⚠ {w}")
@@ -322,7 +332,12 @@ def cmd_sync(cfg, run, out, *, profile=None, dry_run=False, prune=False, unpin=(
                 r = claude(c)
                 if r.returncode != 0:
                     failures.append(f"{p.name}：{pin_move.failed(c, r)}")
-            diffs = _diffs(p, before, read_state(p))
+            after = read_state(p)
+            for m in sorted(moved) if only else ():
+                rest = [pid for pid in p.plugins if _mkt(pid) == m and pid not in only and pid in after.installed]
+                if rest:
+                    out(f"  ⚠ {m} 換了位置，同來源的 {'、'.join(rest)} 還停在原本的版本，下次 sync 會跟上")
+            diffs = _diffs(p, before, after)
             for line in diffs:
                 out(line)
             if not diffs and not moved and len(failures) == failed_before:
