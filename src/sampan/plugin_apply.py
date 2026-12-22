@@ -130,7 +130,7 @@ def apply_changes(cfg, run, out, pid, changes, *, new_source=None, stamp=now_sta
         prof = cfg.profiles[ch.profile]
         cmds = _commands(pid, ch, pins.add_source(cfg, mkt, source) if ch.add_marketplace else source)
         env = prof.env(os.environ)
-        err = pins.behind(cfg, read_state(prof), mkt) if ch.install is True else None  # it would take another version
+        err = pins.behind(cfg, read_state(prof), mkt, prof) if ch.install is True else None  # it would take another version
         if ch.install is True and not err and (why := _loose(prof, pid)):
             out(f"⚠ {ch.profile}：{short} 鎖了也沒用：{why}；裝的是它現在的最新版")
         for c in cmds if not err else ():
@@ -245,7 +245,7 @@ def apply_market(cfg, run, out, ask, name, changes, *, source, stamp=now_stamp):
                 lost = True
                 out("❌ 加入後找不到這個來源的名稱，設定檔沒改")
         out(f"✔ {ch.profile}：已加入 {name or source}")
-        if name and (why := pins.behind(cfg, read_state(prof), name)):  # its name was not known before the add
+        if name and (why := pins.behind(cfg, read_state(prof), name, prof)):  # its name was not known before the add
             out(f"⚠ {ch.profile}：{why}")
 
     target = False  # False: no config edit; else the [marketplaces] value to set (None removes the line)
@@ -284,7 +284,7 @@ def update_markets(cfg, run, out, names=None):
         for m in sorted(state.marketplaces):
             if names is not None and m not in names:
                 continue
-            if why := pins.behind(cfg, state, m):
+            if why := pins.behind(cfg, state, m, prof):
                 out(f"⚠ {prof.name}：{why}（略過）")
                 continue
             c = ["claude", "plugin", "marketplace", "update", m]
@@ -309,7 +309,7 @@ def held_back(cfg, snap, out):
         if name in snap.missing:
             continue
         for m in sorted({_mkt(p) for p in st.installed}):
-            if why := pins.behind(cfg, st, m):
+            if why := pins.behind(cfg, st, m, cfg.profiles[name]):
                 held.add((name, m))
                 out(f"⚠ {name}：{why}（略過）")
     return held

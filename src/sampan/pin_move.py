@@ -82,7 +82,8 @@ class Settings:
             raise ValueError(f"{self.path} 寫不進去（{e}）") from None
 
         def change(data):
-            if name in data.setdefault(KEY, {}):
+            have = data.setdefault(KEY, {}).get(name)
+            if have is not None and ref_of(have) == ref_of(entry):  # one that is there and says the same is left
                 return False
             data[KEY][name] = entry
             return True

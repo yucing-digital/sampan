@@ -96,7 +96,7 @@ def decide(cfg, state, name, *, unpin=False):
     return Decision(ref, move, declare, source, kept=pin is None and ref is not None)
 
 
-def behind(cfg, state, name):
+def behind(cfg, state, name, profile=None):
     """Why the plugins of this marketplace must not be installed or updated before a sync ("" when they may): the
     profile is not where [pins] says, so Claude would take another version."""
     if problem := cfg.pin_problem(name):
@@ -106,7 +106,7 @@ def behind(cfg, state, name):
         return ""
     declared = state.declared.get(name)
     if ref_of(state.known.get(name)) == pin and (not declared or ref_of(declared) == pin):
-        return ""
+        return off_ref(profile, state, name) if profile is not None else ""  # a branch is no pin
     return f"{name} 還沒照 [pins] 鎖在 {short(pin)}，先跑 sampan plugins sync"
 
 

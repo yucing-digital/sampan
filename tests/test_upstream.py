@@ -21,7 +21,7 @@ class Git:
     def __call__(self, args):
         env, timeout = self.run.calls[-1]["env"], self.run.calls[-1]["timeout"]
         safe = (env.get("GIT_ALLOW_PROTOCOL"), env.get("GIT_TERMINAL_PROMPT"), args[1:3]) \
-            == ("https:ssh:http", "0", ["-c", "core.hooksPath=/dev/null"]) and 0 < timeout <= ONE
+            == ("https:ssh", "0", ["-c", "core.hooksPath=/dev/null"]) and 0 < timeout <= ONE
         assert safe, f"git without its limits: {args}"
         words = args[3:]
         folder = None
@@ -235,3 +235,15 @@ class DryRunTest(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EnvTest(unittest.TestCase):
+    def test_nothing_aims_at_the_callers_repository(self):
+        import os
+        from unittest import mock
+        run = FakeRunner(strict=True).on(["git"], cp(0, ""))
+        with mock.patch.dict(os.environ, {"GIT_DIR": "/x", "GIT_WORK_TREE": "/y", "GIT_INDEX_FILE": "/z"}):
+            Upstream(run).ls_remote(URL)
+        env = run.calls[0]["env"]
+        self.assertFalse({"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"} & set(env))
+        self.assertEqual(env["GIT_ALLOW_PROTOCOL"], "https:ssh")

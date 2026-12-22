@@ -17,6 +17,8 @@ from .update import git_env
 ONE = 15  # seconds for one git command
 TOTAL = 90  # seconds for all of them in one sync
 BIGGEST = 5_000_000  # bytes of a JSON file that is read
+_REPO_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+              "GIT_NAMESPACE", "GIT_COMMON_DIR", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM")
 _CONTROL_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]+")
 _DOWN_RE = re.compile(r"could not resolve host|failed to connect|couldn't connect|connection (?:refused|timed out|reset)"
                       r"|operation timed out|network is unreachable|no route to host", re.I)
@@ -74,7 +76,10 @@ class Upstream:
 
     def __exit__(self, *_exc):
         if self.folder is not None:
-            self.folder.cleanup()
+            try:
+                self.folder.cleanup()
+            except OSError:  # a git child that timed out may still be writing: the folder is in the temp area anyway
+                pass
             self.folder = None
         self.repos.clear()
 
@@ -88,7 +93,9 @@ class Upstream:
         if left <= 0:
             return None, f"超過 {TOTAL} 秒的時限"
         env = git_env()
-        env.update({"LC_ALL": "C", "GIT_ALLOW_PROTOCOL": "https:ssh:http", "GIT_LITERAL_PATHSPECS": "1"})
+        env.update({"LC_ALL": "C", "GIT_ALLOW_PROTOCOL": "https:ssh", "GIT_LITERAL_PATHSPECS": "1"})
+        for k in _REPO_VARS:  # `-C` does not beat these: never aim at the caller's repository
+            env.pop(k, None)
         env.setdefault("GIT_SSH_COMMAND", "ssh -oBatchMode=yes")
         try:
             r = self.run(["git", "-c", "core.hooksPath=/dev/null", *args], env=env, timeout=min(ONE, left))

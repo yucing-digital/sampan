@@ -394,6 +394,33 @@ class FailTest(Base):
         self.assertIn("沒能放回去", self.text())
         self.assertIn("bak-sampan-", self.text())
 
+    def test_put_back_replaces_an_entry_that_says_something_else(self):
+        """A failed add may have written its own entry with the new ref: the old one is what must be there."""
+        from sampan.pin_move import Settings
+        self.sync()
+        s = Settings(self.cfg.profiles["work"])
+        taken = s.take_out(M)
+        self.write_settings(lambda d: d["extraKnownMarketplaces"].__setitem__(M, {"source": {"source": "github", "repo": REPO, "ref": NEW}}))
+        s.put_back(M, taken)
+        self.assertEqual(self.settings()["extraKnownMarketplaces"][M], taken[0])
+
+
+class BranchPinTest(Base):
+    def test_a_branch_in_pins_is_not_followed_by_the_screen(self):
+        from sampan import pins
+        self.sync()
+        profile = self.cfg.profiles["work"]
+        known = profile.config_dir / "plugins" / "known_marketplaces.json"
+        data = json.loads(known.read_text())
+        data[M]["source"]["ref"] = "main"
+        known.write_text(json.dumps(data))
+        self.write_settings(lambda d: d["extraKnownMarketplaces"][M]["source"].__setitem__("ref", "main"))
+        self.pins(my_plugins="main")
+        git = pins.clone_dir(profile, M) / ".git"
+        git.mkdir(parents=True, exist_ok=True)
+        (git / "HEAD").write_text("ref: refs/heads/main\n")
+        self.assertIn("是分支", pins.behind(self.cfg, self.state(), M, profile))
+
 
 class UnpinTest(Base):
     def test_refused(self):

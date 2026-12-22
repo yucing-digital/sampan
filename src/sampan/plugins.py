@@ -267,7 +267,7 @@ def _sync_markets(cfg, profile, state, plan, claude, up, out):
                 settings.declare(m, state.known[m])
             except ValueError as e:
                 errors.append(f"marketplace {m} 的宣告沒寫進 settings.json：{e}")
-        again = bool(d.ref) and bool(pins.off_ref(profile, state, m))  # an add that stopped half-way: the clone is elsewhere
+        again = bool(d.ref) and bool(pins.off_ref(profile, state, m)) and not pins.clone_head(profile, m)[1]  # an add that stopped half-way: the clone is elsewhere (a branch is not moved, it is refused below)
         for c in market_commands(cfg, state, m, d, used or again):
             r = claude(c)
             if r.returncode != 0:
