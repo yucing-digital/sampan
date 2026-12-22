@@ -18,7 +18,7 @@ UNSURE = "查不出是誰在執行（{reason}），請在一般終端機再試�
 
 PERSON = "person"
 ALLOWED = "allowed"
-FLAGS = "flags"  # only with --restore, --raw, --set-repo or --env
+FLAGS = "flags"  # only with --restore, --raw, --set-repo, --env or --unpin
 ACTIONS = "actions"  # decided per action, see ACTION_TABLE
 
 # every sub-command of build_parser(): a test reads the parser and fails when one is missing here
@@ -34,7 +34,9 @@ COMMAND_TABLE = {
     "claude": ALLOWED, "codex": ALLOWED, "adopt": ALLOWED, "alias": ALLOWED, "model": ALLOWED,
     "save": ALLOWED, "limits": ALLOWED, "rc": ALLOWED, "connect": ALLOWED, "channel": ALLOWED,
     "local-channel": ALLOWED, "hub": ALLOWED, "machine": ALLOWED, "folder": ALLOWED, "tree": ALLOWED,
-    "notify": ALLOWED, "tree-op": ALLOWED, "mcp": ALLOWED, "status": ALLOWED, "plugins": ALLOWED, "doctor": ALLOWED, "migrate": ALLOWED,
+    "notify": ALLOWED, "tree-op": ALLOWED, "mcp": ALLOWED, "status": ALLOWED,
+    "plugins": FLAGS,  # 0.48: sync is for anyone; --unpin takes a version nobody looked at
+    "doctor": ALLOWED, "migrate": ALLOWED,
     "init": ALLOWED, "update": FLAGS, "statusline": ALLOWED, "hook": ALLOWED,
     "web": PERSON,  # 0.40: the page shows every session's state; the token is printed to the terminal, so it is a person's
     "token": PERSON,  # keeps a credential and changes the global git settings
@@ -75,6 +77,8 @@ def label(cmd, args):
         return "sampan update --set-repo"
     if cmd == "new" and getattr(args, "env", None):
         return "sampan new --env"
+    if cmd == "plugins":
+        return "sampan plugins sync --unpin"
     return f"sampan {cmd}"
 
 
@@ -89,7 +93,8 @@ def needs_person(cmd, args, confirm=False):
         guarded = cmd in GUARDED_BY_CONFIRM
     if kind == FLAGS:
         kind = PERSON if (getattr(args, "restore", False) or getattr(args, "raw", False)
-                          or getattr(args, "set_repo", None) is not None or bool(getattr(args, "env", None))) else ALLOWED
+                          or getattr(args, "set_repo", None) is not None or bool(getattr(args, "env", None))
+                          or bool(getattr(args, "unpin", None))) else ALLOWED
     if kind != PERSON:
         return None
     if getattr(args, "dry_run", False):  # read-only: plans only

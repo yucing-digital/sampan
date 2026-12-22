@@ -4,8 +4,8 @@ import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import pins
-from .config import claude_added, redact, same_source, strip_credentials
+from . import pin_move, pins, upstream
+from .config import claude_added, is_commit, redact, same_source, strip_credentials
 
 
 @dataclass
@@ -117,32 +117,74 @@ def cmd_plugins_status(cfg, out):
     return 0
 
 
-def plan_sync(cfg, profile, state):
-    cmds, errors, warnings = [], [], []
-    blocked = set()
-    for m in sorted({pid.split("@", 1)[1] for pid in profile.plugins}):
+@dataclass
+class SyncPlan:
+    markets: list  # [(name, pins.Decision, whether a plugin to sync is from it)]
+    plugins: list  # ids to install or update, in the list's order
+    errors: list
+    warnings: list
+
+
+def make_plan(cfg, profile, state, *, unpin=()):
+    """What sync does with one profile. unpin: only these marketplaces and the listed plugins from them."""
+    errors, warnings, markets, blocked = [], [], [], set()
+    wanted = [pid for pid in profile.plugins if not unpin or _mkt(pid) in unpin]
+    used = {_mkt(pid) for pid in wanted}
+    if unpin:
+        names = used | {m for m in unpin if m in state.marketplaces or pins.ref_of(state.declared.get(m))}
+    else:  # a pinned marketplace the profile has but does not use follows too, or doctor would ask for it forever
+        names = used | {m for m in state.marketplaces if m in cfg.marketplaces and (m in cfg.pins or cfg.pin_problem(m))}
+    for m in sorted(names):
         want = cfg.marketplaces[m]
-        if m not in state.marketplaces:
-            cmds.append(["claude", "plugin", "marketplace", "add", want])
-        elif not same_source(state.marketplaces[m], want):
+        if m in state.marketplaces and not same_source(state.marketplaces[m], want):
             errors.append(f"marketplace {m} 的來源是 {state.marketplaces[m] or '本機或不支援的來源'}，清單要求 {want}；"
                           f"不自動改（見 sampan doctor），這個 marketplace 的 plugin 這次略過")
             blocked.add(m)
             continue
-        cmds.append(["claude", "plugin", "marketplace", "update", m])
-    for pid in profile.plugins:
-        if pid.split("@", 1)[1] in blocked:
-            continue
-        verb = "update" if pid in state.installed else "install"
-        cmds.append(["claude", "plugin", verb, pid, "--scope", "user"])
-    for m in sorted(set(state.marketplaces) - set(cfg.marketplaces)):
-        if not claude_added(m, state.marketplaces[m]):
-            warnings.append(f"清單外的 marketplace：{m}")
-    for pid in sorted(state.enabled - set(profile.plugins)):
-        warnings.append(f"清單外但已啟用：{pid}")
-    if state.scoped:
-        warnings.append(f"另有 {len(state.scoped)} 筆 user 以外的安裝（sampan doctor 有說明；local 的可用 --prune 移除）")
-    return cmds, errors, warnings
+        d = pins.decide(cfg, state, m, unpin=m in unpin)
+        if d.error:
+            errors.append(f"marketplace {m}：{d.error}；這個 marketplace 的 plugin 這次略過")
+            blocked.add(m)
+        elif m in unpin and not d.move:
+            warnings.append(f"{m} 本來就沒鎖，不動")
+            blocked.add(m)
+        else:
+            if d.kept:
+                warnings.append(f"{m} 鎖在 {pins.short(d.ref)}，但 [pins] 沒寫；維持鎖著。"
+                                f"要回到不鎖，在一般終端機跑 sampan plugins sync --unpin {m}")
+            markets.append((m, d, m in used))
+    if not unpin:
+        for m in sorted(set(state.marketplaces) - set(cfg.marketplaces)):
+            if not claude_added(m, state.marketplaces[m]):
+                warnings.append(f"清單外的 marketplace：{m}")
+        for pid in sorted(state.enabled - set(profile.plugins)):
+            warnings.append(f"清單外但已啟用：{pid}")
+        if state.scoped:
+            warnings.append(f"另有 {len(state.scoped)} 筆 user 以外的安裝（sampan doctor 有說明；local 的可用 --prune 移除）")
+    return SyncPlan(markets, [pid for pid in wanted if _mkt(pid) not in blocked], errors, warnings)
+
+
+def _mkt(pid):
+    return pid.split("@", 1)[1]
+
+
+def market_commands(cfg, state, name, decision, used):
+    """The commands for a marketplace that is not moved (0.47's), or the one `add` of a move."""
+    if decision.move:
+        return [["claude", "plugin", "marketplace", "add", decision.source + (f"#{decision.ref}" if decision.ref else "")]]
+    cmds = [] if name in state.marketplaces else [["claude", "plugin", "marketplace", "add", cfg.marketplaces[name]]]
+    return cmds + ([["claude", "plugin", "marketplace", "update", name]] if used else [])
+
+
+def plugin_command(state, pid):
+    return ["claude", "plugin", "update" if pid in state.installed else "install", pid, "--scope", "user"]
+
+
+def plan_sync(cfg, profile, state):
+    """(every command in order, errors, warnings)."""
+    plan = make_plan(cfg, profile, state)
+    cmds = [c for m, d, used in plan.markets for c in market_commands(cfg, state, m, d, used)]
+    return cmds + [plugin_command(state, pid) for pid in plan.plugins], plan.errors, plan.warnings
 
 
 def plan_prune(cfg, profile, state):
@@ -173,12 +215,88 @@ def plan_prune(cfg, profile, state):
     return cmds, skipped
 
 
-def cmd_sync(cfg, run, out, *, profile=None, dry_run=False, prune=False):
+def _refusal(cfg, unpin, prune):
+    """Why this sync cannot start at all, or None."""
+    if cfg.pins_error:
+        return f"{cfg.pins_error}；改好前不安裝也不更新任何 plugin"
+    if unpin and prune:
+        return "--unpin 和 --prune 不能一起用"
+    for m in unpin:
+        if m not in cfg.marketplaces:
+            return f"[marketplaces] 沒有 {m}"
+        if m in cfg.pins or m in cfg.pin_problems:
+            return f"[pins] 還有 {m}，先從設定檔拿掉那一行，再用 --unpin"
+    return None
+
+
+def _sync_markets(cfg, profile, state, plan, claude, up, out):
+    """Phase one: every marketplace where it should be. Returns (errors, marketplaces whose plugins are left alone, moved ones)."""
+    errors, blocked, moved = [], set(), set()
+    settings = pin_move.Settings(profile)
+    for m, d, used in plan.markets:
+        if d.move:
+            problem = up.tag_problem(cfg.marketplaces[m], d.ref) if d.ref and not d.kept and not is_commit(d.ref) else ""
+            problem = f"marketplace {m} 沒有換：{problem}" if problem else pin_move.move(cfg, profile, m, d, settings, claude, out)
+            if problem:
+                errors.append(f"{problem}；這個 marketplace 的 plugin 這次略過")
+                blocked.add(m)
+            else:
+                moved.add(m)
+            continue
+        if d.declare:
+            try:
+                settings.declare(m, state.known[m])
+            except ValueError as e:
+                errors.append(f"marketplace {m} 的宣告沒寫進 settings.json：{e}")
+        again = bool(d.ref) and bool(pins.off_ref(profile, state, m))  # an add that stopped half-way: the clone is elsewhere
+        for c in market_commands(cfg, state, m, d, used or again):
+            r = claude(c)
+            if r.returncode != 0:
+                errors.append(pin_move.failed(c, r))
+        on_branch = d.kept and pins.clone_head(profile, m)[1]  # put there by hand: followed, as before 0.48
+        if d.ref and not on_branch and (why := pins.off_ref(profile, read_state(profile), m)):
+            errors.append(f"marketplace {m} {why}；這個 marketplace 的 plugin 這次略過")
+            blocked.add(m)
+    return errors, blocked, moved
+
+
+def _diffs(profile, before, after):
+    diffs = []
+    for pid in profile.plugins:
+        b, a = before.installed.get(pid), after.installed.get(pid)
+        bc, ac = before.commits.get(pid), after.commits.get(pid)
+        if b != a:
+            diffs.append(f"  {pid}：{b or '未裝'} → {a or '未裝'}")
+        elif bc != ac:  # same version string, new commit (a GitHub plugin that did not bump its version)
+            diffs.append(f"  {pid}：{a}（{(bc or '?')[:7]} → {(ac or '?')[:7]}）")
+    return diffs
+
+
+def _dry_run(cfg, state, plan, out):
+    for m, d, used in plan.markets:
+        for c in market_commands(cfg, state, m, d, used):
+            if d.move:
+                at = pins.ref_of(state.known.get(m)) if m in state.marketplaces else None
+                out(f"  [dry-run] 換 ref：{m} {pins.short(at) if m in state.marketplaces else '未加入'} → {pins.short(d.ref)}"
+                    f"（備份並改 settings.json，再 {shlex.join(c)}）")
+            else:
+                out(f"  [dry-run] {shlex.join(c)}")
+    for pid in plan.plugins:
+        out(f"  [dry-run] {shlex.join(plugin_command(state, pid))}")
+
+
+def cmd_sync(cfg, run, out, *, profile=None, dry_run=False, prune=False, unpin=()):
     if profile is not None and profile not in cfg.profiles:
         out(f"❌ 未知的 profile：{profile}")
         return 2
+    if why := _refusal(cfg, unpin, prune):
+        out(f"❌ {why}")
+        return 1 if cfg.pins_error else 2
     targets = [cfg.profiles[profile]] if profile else list(cfg.profiles.values())
+    up = upstream.Upstream(run)
     failures, changed = [], False
+    for m in sorted((set(cfg.pins) | set(cfg.pin_problems)) - set(cfg.marketplaces)):
+        out(f"⚠ [pins] 的 {m} 不在 [marketplaces]，不理它")
     for p in targets:
         out(f"== {p.name}")
         failed_before = len(failures)
@@ -186,31 +304,28 @@ def cmd_sync(cfg, run, out, *, profile=None, dry_run=False, prune=False):
             out(missing_dir_message(p))
             continue
         before = read_state(p)
-        cmds, errors, warnings = plan_sync(cfg, p, before)
-        failures += [f"{p.name}：{e}" for e in errors]
-        for w in warnings:
+        plan = make_plan(cfg, p, before, unpin=unpin)
+        failures += [f"{p.name}：{e}" for e in plan.errors]
+        for w in plan.warnings:
             out(f"  ⚠ {w}")
         env = p.env(os.environ)
-        for c in cmds:
-            if dry_run:
-                out(f"  [dry-run] {shlex.join(c)}")
-                continue
-            r = run(c, env=env, cwd=str(cfg.home))
-            if r.returncode != 0:
-                failures.append(f"{p.name}：{shlex.join(c)} 失敗：{redact((r.stderr or r.stdout).strip())[:300]}")
-        if not dry_run:
-            after = read_state(p)
-            diffs = []
-            for pid in p.plugins:
-                b, a = before.installed.get(pid), after.installed.get(pid)
-                bc, ac = before.commits.get(pid), after.commits.get(pid)
-                if b != a:
-                    diffs.append(f"  {pid}：{b or '未裝'} → {a or '未裝'}")
-                elif bc != ac:  # same version string, new commit (a GitHub plugin that did not bump its version)
-                    diffs.append(f"  {pid}：{a}（{(bc or '?')[:7]} → {(ac or '?')[:7]}）")
+        if dry_run:
+            _dry_run(cfg, before, plan, out)
+        else:
+            claude = pin_move.claude_runner(cfg, p, run)
+            errors, blocked, moved = _sync_markets(cfg, p, before, plan, claude, up, out)
+            failures += [f"{p.name}：{e}" for e in errors]
+            for pid in plan.plugins:
+                if _mkt(pid) in blocked:
+                    continue
+                c = plugin_command(before, pid)
+                r = claude(c)
+                if r.returncode != 0:
+                    failures.append(f"{p.name}：{pin_move.failed(c, r)}")
+            diffs = _diffs(p, before, read_state(p))
             for line in diffs:
                 out(line)
-            if not diffs and len(failures) == failed_before:
+            if not diffs and not moved and len(failures) == failed_before:
                 out("  沒有變動")
             changed = changed or bool(diffs)
         if prune:

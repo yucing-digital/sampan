@@ -6,10 +6,10 @@ import os
 import shlex
 import shutil
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import actionlog, config_edit, envstore
+from . import actionlog, config_edit, envstore, pins
 from .clock import now_stamp
 from .config import SOURCE_RULE, redact, same_source, strip_credentials, usable_source, valid_source
 from .fsutil import atomic_write
@@ -128,10 +128,10 @@ def apply_changes(cfg, run, out, pid, changes, *, new_source=None, stamp=now_sta
     changed, failed, ok = [], {}, []
     for ch in changes:
         prof = cfg.profiles[ch.profile]
-        cmds = _commands(pid, ch, source)
+        cmds = _commands(pid, ch, pins.add_source(cfg, mkt, source) if ch.add_marketplace else source)
         env = prof.env(os.environ)
-        err = None
-        for c in cmds:
+        err = pins.behind(cfg, read_state(prof), mkt) if ch.install is True else None  # it would take another version
+        for c in cmds if not err else ():
             r = run(c, env=env, cwd=str(cfg.home))
             if r.returncode != 0:
                 err = _err(c, r)
@@ -217,12 +217,16 @@ def apply_market(cfg, run, out, ask, name, changes, *, source, stamp=now_stamp):
         if refusal:
             out(refusal)
             return Applied([], {}, None)
+        if problem := cfg.pins_error or name and cfg.pin_problem(name):
+            out(f"❌ {problem}；什麼都沒做")
+            return Applied([], {}, None)
 
     changed, failed, added = [], {}, []
     lost = False  # an add worked but its name could not be found
     for ch in changes:
         prof = cfg.profiles[ch.profile]
-        c = ["claude", "plugin", "marketplace", "add", source] if ch.add else ["claude", "plugin", "marketplace", "remove", name]
+        c = ["claude", "plugin", "marketplace", "add", pins.add_source(cfg, name, source)] if ch.add \
+            else ["claude", "plugin", "marketplace", "remove", name]
         r = run(c, env=prof.env(os.environ), cwd=str(cfg.home))
         if r.returncode != 0:
             failed[ch.profile] = _err(c, r)
@@ -239,6 +243,8 @@ def apply_market(cfg, run, out, ask, name, changes, *, source, stamp=now_stamp):
                 lost = True
                 out("❌ 加入後找不到這個來源的名稱，設定檔沒改")
         out(f"✔ {ch.profile}：已加入 {name or source}")
+        if name and (why := pins.behind(cfg, read_state(prof), name)):  # its name was not known before the add
+            out(f"⚠ {ch.profile}：{why}")
 
     target = False  # False: no config edit; else the [marketplaces] value to set (None removes the line)
     listed = _markets(text) or {}
@@ -272,8 +278,12 @@ def update_markets(cfg, run, out, names=None):
     out = actionlog.tee(cfg, "來源更新", out)
     for prof in cfg.profiles.values():
         env = prof.env(os.environ)
-        for m in sorted(read_state(prof).marketplaces):
+        state = read_state(prof)
+        for m in sorted(state.marketplaces):
             if names is not None and m not in names:
+                continue
+            if why := pins.behind(cfg, state, m):
+                out(f"⚠ {prof.name}：{why}（略過）")
                 continue
             c = ["claude", "plugin", "marketplace", "update", m]
             r = run(c, env=env, cwd=str(cfg.home))
@@ -283,15 +293,29 @@ def update_markets(cfg, run, out, names=None):
                 out(f"✔ {prof.name}：{m} 已更新")
 
 
-def plan_update(snap, pids=None):
+def held_back(cfg, snap, out):
+    """{(profile, marketplace)} the screen must not update because a sync has to put them where [pins] says first; one
+    line each, for the marketplaces of installed plugins."""
+    held = set()
+    for name, st in snap.states.items():
+        if name in snap.missing:
+            continue
+        for m in sorted({_mkt(p) for p in st.installed}):
+            if why := pins.behind(cfg, st, m):
+                held.add((name, m))
+                out(f"⚠ {name}：{why}（略過）")
+    return held
+
+
+def plan_update(snap, pids=None, held=frozenset()):
     """Update-only commands per profile: `marketplace update` for the marketplaces of installed plugins, then `plugin update` per plugin.
 
-    Never installs, uninstalls or reads the config lists. Profiles with nothing to do are left out."""
+    Never installs, uninstalls or reads the config lists. Profiles with nothing to do are left out. held: see held_back."""
     plan = {}
     for name, st in snap.states.items():
         if name in snap.missing:
             continue
-        installed = sorted(p for p in st.installed if pids is None or p in pids)
+        installed = sorted(p for p in st.installed if (pids is None or p in pids) and (name, _mkt(p)) not in held)
         mkts = sorted({_mkt(p) for p in installed} & set(st.marketplaces))
         cmds = [["claude", "plugin", "marketplace", "update", m] for m in mkts]
         cmds += [["claude", "plugin", "update", p, "--scope", "user"] for p in installed]
@@ -300,10 +324,19 @@ def plan_update(snap, pids=None):
     return plan
 
 
+def _only(snap, pids):
+    """snap with only the installed plugins in pids (None: all)."""
+    if pids is None:
+        return snap
+    return replace(snap, states={n: replace(s, installed={p: v for p, v in s.installed.items() if p in pids})
+                                 for n, s in snap.states.items()})
+
+
 def update_plugins(cfg, run, out, pids=None):
     """Run plan_update; report only versions that really changed. Returns the profiles with a change."""
     out = actionlog.tee(cfg, "plugin 更新", out)
-    plan = plan_update(snapshot(cfg), pids)
+    snap = snapshot(cfg)
+    plan = plan_update(snap, pids, held_back(cfg, _only(snap, pids), out))
     changed = []
     for name, cmds in plan.items():
         prof = cfg.profiles[name]
@@ -328,12 +361,15 @@ def check_latest(cfg, run, out, snap):
     """Refresh each profile's marketplace clones (network), then read the newest version of every installed plugin."""
     out = actionlog.tee(cfg, "檢查新版", out)
     result = {}
+    held = held_back(cfg, snap, out)
     for name, st in snap.states.items():
         if name in snap.missing:
             continue
         prof = cfg.profiles[name]
         env = prof.env(os.environ)
         for m in sorted({_mkt(p) for p in st.installed} & set(st.marketplaces)):
+            if (name, m) in held:
+                continue
             out(f"▶ {name}：更新 {m} 來源…")
             c = ["claude", "plugin", "marketplace", "update", m]
             r = run(c, env=env, cwd=str(cfg.home))

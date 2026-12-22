@@ -110,6 +110,12 @@ def behind(cfg, state, name):
     return f"{name} 還沒照 [pins] 鎖在 {short(pin)}，先跑 sampan plugins sync"
 
 
+def add_source(cfg, name, source):
+    """What `marketplace add` is given for a marketplace a profile does not have yet: held where [pins] says."""
+    ref = cfg.pins.get(name)
+    return f"{source}#{ref}" if ref else source
+
+
 def clone_dir(profile, name):
     return Path(profile.config_dir) / "plugins" / "marketplaces" / name
 
@@ -193,7 +199,9 @@ def doctor_items(cfg, profile, state):
         elif registered and pin and ref != pin:
             out.append(("fail", f"{profile.name}：marketplace {name} 應鎖在 {short(pin)}，現在是 {short(ref)}", fix))
         elif registered and (why := off_ref(profile, state, name)):
-            out.append(("fail", f"{profile.name}：marketplace {name} {why}", f"改好 [pins] 後 {fix}"))
+            branch = clone_head(profile, name)[1]
+            out.append(("fail" if pin else "warn", f"{profile.name}：marketplace {name} {why}",
+                        (f"改好 [pins] 後 {fix}" if pin else "寫進 [pins] 再 sync，或用 --unpin 回到不鎖") if branch else fix))
         elif ref and pin is None:
             out.append(("warn", f"{profile.name}：marketplace {name} 鎖在 {short(ref)}，但 [pins] 沒寫",
                         f"寫進 [pins]，或在一般終端機用 sampan plugins sync --unpin {name} 回到不鎖"))
