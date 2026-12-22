@@ -158,8 +158,9 @@ def held_names(cfg, states):
     return sorted(names)
 
 
-def status_lines(cfg, states):
-    """The part of `plugins status` about pins; [] when nothing is pinned. states: {profile name: state}, missing profiles left out."""
+def status_lines(cfg, states, notes=None):
+    """The part of `plugins status` about pins; [] when nothing is pinned. states: {profile name: state}, missing profiles
+    left out. notes: {(profile name, marketplace): text to add}."""
     lines = [f"  ❌ {p}" for p in ([cfg.pins_error] if cfg.pins_error else cfg.pin_problems.values())]
     for name in held_names(cfg, states):
         pin = cfg.pins.get(name)
@@ -176,6 +177,8 @@ def status_lines(cfg, states):
                 cells.append(f"{pname} {short(ref)}" + ("（手動，[pins] 沒寫）" if ref else ""))
             else:
                 cells.append(f"{pname} ✔" if ref == pin else f"{pname} ✗ {short(ref)}")
+            if more := (notes or {}).get((pname, name)):
+                cells[-1] += f" ⚠ {more}"
         lines.append(f"  {name}  {f'[pins] {short(pin)}' if pin else '[pins] 沒寫'}  " + "  ".join(cells))
     return ["來源鎖定：", *lines] if lines else []
 

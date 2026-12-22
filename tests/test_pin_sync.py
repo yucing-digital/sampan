@@ -450,9 +450,10 @@ class OnlyTest(Base):
         self.repos[0].head = NEW
         self.run_.calls.clear()
         args = cli.build_parser().parse_args(["plugins", "sync", "--profile", "work", "--only", TOOLS, "--only", TOOLS])
-        with mock.patch.object(cli, "run", self.run_), mock.patch.object(cli, "out", self.out.append):
+        with mock.patch("sampan.runner.run", self.run_), mock.patch.object(cli, "out", self.out.append):
+            self.run_.on(["tmux"], cp(1))
             self.assertEqual(cli._dispatch(self.cfg, args), 0)
-        self.assertEqual(self.words(), [f"marketplace update {M}", f"update {TOOLS} --scope user"])
+        self.assertEqual([" ".join(c["args"][2:]) for c in self.run_.called(["claude"])], [f"marketplace update {M}", f"update {TOOLS} --scope user"])
         self.assertEqual(self.body(), "new")
 
     def test_two(self):

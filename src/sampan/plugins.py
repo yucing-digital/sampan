@@ -4,7 +4,7 @@ import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import pin_move, pins, upstream
+from . import pin_move, pins, plugin_content, upstream
 from .config import claude_added, is_commit, redact, same_source, strip_credentials
 
 
@@ -75,6 +75,11 @@ def read_state(profile):
                               known, {name: _source(v) for name, v in extras.items()}, paths)
 
 
+def _held(state, pid):
+    """Whether the plugin's marketplace is held at a ref in this profile."""
+    return pins.ref_of(state.known.get(_mkt(pid))) is not None
+
+
 def missing_dir_message(profile):
     return f"⚠ {profile.name}：{profile.config_dir} 不存在，略過（不會建立）"
 
@@ -108,7 +113,14 @@ def status_lines(cfg):
             continue
         for x in st.project_scoped:
             lines.append(f"⚠ {p.name}：project scope 安裝 {x}")
-    return lines + pins.status_lines(cfg, {n: s for n, s in states.items() if n not in missing})
+    present = {n: s for n, s in states.items() if n not in missing}
+    notes = {}
+    for p in profiles:
+        loose = [pid for pid in p.plugins if p.name in present and _held(present[p.name], pid) and plugin_content.floating(p, pid)]
+        for pid in loose:
+            old = notes.get((p.name, _mkt(pid)))
+            notes[(p.name, _mkt(pid))] = f"{old}、{pid.split('@', 1)[0]}" if old else f"鎖了也沒用：{pid.split('@', 1)[0]}"
+    return lines + pins.status_lines(cfg, present, notes)
 
 
 def cmd_plugins_status(cfg, out):
@@ -267,6 +279,41 @@ def _sync_markets(cfg, profile, state, plan, claude, up, out):
     return errors, blocked, moved
 
 
+def _sync_plugins(profile, before, pids, only, moved, claude, out):
+    """Phase two: install or update, then look whether a held plugin really has what its marketplace has. Returns errors."""
+    errors, done = [], []
+    now = read_state(profile)
+    for pid in pids:
+        if _held(now, pid) and (why := plugin_content.floating(profile, pid)):
+            if pid in only:
+                out(f"  ⚠ {pid} 鎖了也沒用：{why}；照 --only 裝它現在的最新版")
+            elif pid in before.installed:
+                out(f"  ⚠ {pid} 鎖了也沒用：{why}；這次不更新它（要更新用 --only {pid}）")
+                continue
+            else:
+                errors.append(f"{pid} 沒有裝：鎖了也沒用，{why}（要裝用 --only {pid}）")
+                continue
+        c = plugin_command(before, pid)
+        r = claude(c)
+        if r.returncode != 0:
+            errors.append(pin_move.failed(c, r))
+        else:
+            done.append(pid)
+    after = read_state(profile)
+    for pid in done:
+        if not (_held(after, pid) or _mkt(pid) in moved):
+            continue
+        v = plugin_content.compare(profile, after, pid)
+        if v.state == "differs":
+            title, advice = plugin_content.mismatch(profile, after, pid, v)
+            errors.append(f"{title}。{advice}")
+        elif v.state == "extra":
+            out(f"  ⚠ {pid} 比來源多了檔案（{v.detail}）：可能是執行時產生的，也可能是舊版留下的")
+        elif v.state == "unknown":
+            out(f"  ⚠ {pid} 的內容無法和來源比對（{v.detail}）")
+    return errors
+
+
 def _diffs(profile, before, after):
     diffs = []
     for pid in profile.plugins:
@@ -325,13 +372,8 @@ def cmd_sync(cfg, run, out, *, profile=None, dry_run=False, prune=False, unpin=(
             claude = pin_move.claude_runner(cfg, p, run)
             errors, blocked, moved = _sync_markets(cfg, p, before, plan, claude, up, out)
             failures += [f"{p.name}：{e}" for e in errors]
-            for pid in plan.plugins:
-                if _mkt(pid) in blocked:
-                    continue
-                c = plugin_command(before, pid)
-                r = claude(c)
-                if r.returncode != 0:
-                    failures.append(f"{p.name}：{pin_move.failed(c, r)}")
+            failures += [f"{p.name}：{e}" for e in _sync_plugins(p, before, [x for x in plan.plugins if _mkt(x) not in blocked],
+                                                                only, moved, claude, out)]
             after = read_state(p)
             for m in sorted(moved) if only else ():
                 rest = [pid for pid in p.plugins if _mkt(pid) == m and pid not in only and pid in after.installed]

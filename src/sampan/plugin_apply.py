@@ -9,7 +9,7 @@ import tomllib
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import actionlog, config_edit, envstore, pins
+from . import actionlog, config_edit, envstore, pins, plugin_content
 from .clock import now_stamp
 from .config import SOURCE_RULE, redact, same_source, strip_credentials, usable_source, valid_source
 from .fsutil import atomic_write
@@ -131,6 +131,8 @@ def apply_changes(cfg, run, out, pid, changes, *, new_source=None, stamp=now_sta
         cmds = _commands(pid, ch, pins.add_source(cfg, mkt, source) if ch.add_marketplace else source)
         env = prof.env(os.environ)
         err = pins.behind(cfg, read_state(prof), mkt) if ch.install is True else None  # it would take another version
+        if ch.install is True and not err and (why := _loose(prof, pid)):
+            out(f"⚠ {ch.profile}：{short} 鎖了也沒用：{why}；裝的是它現在的最新版")
         for c in cmds if not err else ():
             r = run(c, env=env, cwd=str(cfg.home))
             if r.returncode != 0:
@@ -293,6 +295,12 @@ def update_markets(cfg, run, out, names=None):
                 out(f"✔ {prof.name}：{m} 已更新")
 
 
+def _loose(profile, pid):
+    """Why holding its marketplace does not hold this plugin ("" also when the marketplace is not held)."""
+    held = pins.ref_of(read_state(profile).known.get(_mkt(pid)))
+    return plugin_content.floating(profile, pid) if held else ""
+
+
 def held_back(cfg, snap, out):
     """{(profile, marketplace)} the screen must not update because a sync has to put them where [pins] says first; one
     line each, for the marketplaces of installed plugins."""
@@ -336,6 +344,13 @@ def update_plugins(cfg, run, out, pids=None):
     """Run plan_update; report only versions that really changed. Returns the profiles with a change."""
     out = actionlog.tee(cfg, "plugin 更新", out)
     snap = snapshot(cfg)
+    loose = {(name, pid): why for name, st in snap.states.items() if name not in snap.missing
+             for pid in st.installed if (pids is None or pid in pids) and (why := _loose(cfg.profiles[name], pid))}
+    for (name, pid), why in loose.items():
+        out(f"⚠ {name}：{pid} 鎖了也沒用：{why}" + ("；略過（要更新就單獨更新它）" if pids is None else "；更新到它現在的最新版"))
+    if pids is None:
+        snap = replace(snap, states={n: replace(s, installed={p: v for p, v in s.installed.items() if (n, p) not in loose})
+                                     for n, s in snap.states.items()})
     plan = plan_update(snap, pids, held_back(cfg, _only(snap, pids), out))
     changed = []
     for name, cmds in plan.items():

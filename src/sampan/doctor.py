@@ -22,6 +22,7 @@ from . import (
     mcp_install,
     migrate,
     pins,
+    plugin_content,
     procs,
     store,
     verified,
@@ -127,7 +128,7 @@ def _plugins(cfg):
             out.append(Check("fail", f"{p.name}：settings.json 的 extraKnownMarketplaces 有清單外項目 {name}",
                              "從該 profile 的 settings.json 移除"))
         out += _scoped(cfg, p, st)
-        out += [Check(*item) for item in pins.doctor_items(cfg, p, st)]
+        out += [Check(*item) for item in pins.doctor_items(cfg, p, st) + plugin_content.doctor_items(cfg, p, st)]
         out += _not_installed(cfg, p, st)
         for name, repo in sorted(st.marketplaces.items()):
             if name not in cfg.marketplaces:
