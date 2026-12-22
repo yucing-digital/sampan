@@ -10,11 +10,11 @@ All notable changes to this project are documented here. The format follows
 **Upgrading**: nothing to do first, and nothing changes until `[mcp] reload = true` is set. The registry is unchanged; `TREE_RULES` is unchanged. A `mcp serve` that started before 0.46 still has to be reconnected once to get this (the 0.45 list names them). **Downgrade**: 0.45 and older ignore `reload` and `reload_profiles` and keep their processes as they were.
 
 ### Added
-- **An idle `sampan mcp serve` takes the new program by itself after an upgrade** (`[mcp] reload = true`, off by default; `reload_profiles = ["name"]` limits it to some profiles). `exec` in the same process: no disconnect, no `/mcp` → Reconnect. Claude Code only; Codex is not handled. It waits until nothing is running or unread and no live message goes to or from the session, only goes to a newer version, and only after `sampan mcp reload-check` (hidden, read only) of the new version passed in a child: every module imports, config and registry read, no migration due, same handover format. A failed check or exec keeps the old process; every step is in `actions.log` (`mcp-reload`). See `docs/en/reference.md`, "Taking the new program after an upgrade".
+- **An idle `sampan mcp serve` takes the new program by itself after an upgrade** (`[mcp] reload = true`, off by default; `reload_profiles = ["name"]` limits it to some profiles). `exec` in the same process: no disconnect, no `/mcp` → Reconnect. Claude Code only; Codex is not handled. It waits until nothing is running or unread and no live message goes to or from the session, only goes to a newer version, and only after `sampan mcp reload-check` (hidden, read only) of the new version passed in a child: every module imports, config and registry read, no migration due, same handover format. A failed check or exec keeps the old process; a new process that cannot start keeps the connection and answers with the reason. The outcome is in `actions.log` (`mcp-reload`). See `docs/en/reference.md`, "Taking the new program after an upgrade".
 - `mcp serve` says `tools: {listChanged: true}` at `initialize`, and the swapped process sends `notifications/tools/list_changed`. A tool the client's old list did not mark as asking a person is refused until the client has fetched the list again.
 
 ### Not in this version
-- Codex, the screen (`sampan`), `hub serve` and the `connect` daemon (restart those by hand as before). Reloading a session that is busy, and a way back when the new program breaks after the exec.
+- Codex, the screen (`sampan`), `hub serve` and the `connect` daemon (restart those by hand as before). Reloading a session that is busy, and going back to the old program when the new one breaks after the exec.
 
 ## [0.45.0] - 2026-12-21
 

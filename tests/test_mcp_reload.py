@@ -60,17 +60,12 @@ class Base(unittest.TestCase):
             return check
 
         class Sync(mcp_reload.Reload):  # the check runs at once, not in a thread
-            def _start_check(self, target):
+            def _start_check(self):
                 self.state = "checking"
-                reason = run_check(target)
-                if reason:
-                    self.failed_at, self.state = self.clock(), "failed"
-                    self.say(f"不換到 {target}：{reason}")
-                else:
-                    self.state = "ready"
+                self._check(self.target)
 
         args = dict(clock=self.clock, wall=lambda: self.clock.t, version_fn=lambda: self.target, booted="0.46.0",
-                    installed_at=lambda: self.at, exec_fn=lambda *a: self.execs.append(a), launcher=["-m", "sampan"],
+                    installed_at=lambda: self.at, exec_fn=lambda *a: self.execs.append(a), run_check=run_check, launcher=["-m", "sampan"],
                     log=lambda text: None)
         args.update(kw)
         return Sync(self.cfg, **args)
@@ -90,8 +85,7 @@ class SwapTest(Base):
         path, argv, env = self.execs[0]
         self.assertEqual(path, sys.executable)
         handover = mcp_reload.take_handover({mcp_reload.ENV: env[mcp_reload.ENV]}, os.getpid())
-        self.assertEqual((handover["nonce"], handover["client"], handover["told"], handover["from"]),
-                         ("abcd", "claude-code", {"send": True}, "0.46.0"))
+        self.assertEqual(handover, {"client": "claude-code", "told": {"send": True}, "from": "0.46.0"})
         self.assertEqual(server.flushed, 1)
 
     def test_it_does_nothing_before_the_version_has_stayed_the_same(self):
@@ -107,16 +101,51 @@ class SwapTest(Base):
         self.assertEqual((self.checks, self.execs), ([], []))
 
     def test_an_older_equal_or_unreadable_version_is_never_taken(self):
-        for target in ("0.45.0", "0.46.0", "unknown", "", None, "0.46.0.dev3+gabc"):
+        for target in ("0.45.0", "0.46.0", "unknown", "", None, "0.46.0.dev3+gabc", "0.46.1.dev3+gabc"):
             self.target = target
             rl, server = self.reload(), FakeServer(self.cfg)
             self.run_ticks(rl, server)
         self.assertEqual((self.checks, self.execs), ([], []))
 
     def test_a_dev_build_is_never_the_one_that_swaps(self):
-        rl, server = self.reload(booted=""), FakeServer(self.cfg)
-        self.run_ticks(rl, server)
+        for booted in ("", "unknown", "0.46.0.dev3+gabc"):
+            self.run_ticks(self.reload(booted=booted), FakeServer(self.cfg))
         self.assertEqual(self.execs, [])
+
+    def test_a_result_for_a_target_given_up_meanwhile_does_not_count(self):
+        for late in (None, "壞了"):  # a late pass must not vouch for the next version, a late failure not hold it back
+            self.target, self.execs, self.checks = "0.46.1", [], []
+            rl, server = self.reload(), FakeServer(self.cfg)
+            old = None
+            real = rl.run_check
+
+            def run_check(target):
+                nonlocal old
+                if target == "0.46.1":  # 0.46.2 is installed while the check of 0.46.1 runs
+                    old = rl.target
+                    self.target = "0.46.2"
+                    rl._aim(("0.46.2", self.at))
+                    return late
+                return real(target)
+            rl.run_check = run_check
+            self.run_ticks(rl, server, 90)
+            self.assertEqual(old[0], "0.46.1")
+            self.assertEqual((self.checks, len(self.execs)), (["0.46.2"], 1))
+
+    def test_a_check_that_passed_long_ago_is_run_again_before_the_swap(self):
+        rl, server = self.reload(), FakeServer(self.cfg, busy=True)
+        self.run_ticks(rl, server, 300)
+        self.assertEqual((len(self.checks), self.execs), (1, []))
+        server.busy = False
+        self.run_ticks(rl, server, 20)
+        self.assertEqual((len(self.checks), len(self.execs)), (2, 1))
+
+    def test_the_same_failure_is_logged_once(self):
+        said = []
+        rl = self.reload(check="x", log=said.append)
+        self.run_ticks(rl, FakeServer(self.cfg), 2000)
+        self.assertGreater(len(self.checks), 2)
+        self.assertEqual(len(said), 1)
 
     def test_off_by_default_and_only_for_the_listed_profiles(self):
         for cfg in (dataclasses.replace(self.cfg, mcp_reload=False),
@@ -230,6 +259,8 @@ class CheckChildTest(unittest.TestCase):
         self.assertEqual((got["handover"], got["problems"]), (mcp_reload.HANDOVER, []))
         with mock.patch("sampan.migrate.needed", return_value=True):
             self.assertTrue(mcp_reload.check(cfg)["problems"])
+        with mock.patch("sampan.migrate_017.reverted", return_value=True):  # mcp serve would refuse to start
+            self.assertTrue(mcp_reload.check(cfg)["problems"])
 
     def test_check_does_not_write_anything(self):
         cfg = make_env(Path(tempfile.mkdtemp()))
@@ -239,27 +270,26 @@ class CheckChildTest(unittest.TestCase):
 
 class HandoverTest(unittest.TestCase):
     def env(self, **over):
-        data = {"v": 1, "pid": os.getpid(), "nonce": "n1", "client": "claude-code", "told": {"send": True}, "mine": ["ab12"],
-                "from": "0.46.0"}
+        data = {"v": 1, "pid": os.getpid(), "client": "claude-code", "told": {"send": True}, "from": "0.46.0"}
         data.update(over)
         return {mcp_reload.ENV: json.dumps(data)}
 
     def test_it_is_taken_once_and_removed(self):
         env = self.env()
         got = mcp_reload.take_handover(env, os.getpid())
-        self.assertEqual((got["nonce"], got["mine"], got["told"]), ("n1", ["ab12"], {"send": True}))
+        self.assertEqual((got["client"], got["told"]), ("claude-code", {"send": True}))
         self.assertNotIn(mcp_reload.ENV, env)
         self.assertIsNone(mcp_reload.take_handover(env, os.getpid()))
 
     def test_another_pid_another_format_or_garbage_is_refused_and_still_removed(self):
-        for env in (self.env(pid=os.getpid() + 1), self.env(v=2), self.env(nonce=5), {mcp_reload.ENV: "{"},
+        for env in (self.env(pid=os.getpid() + 1), self.env(v=2), {mcp_reload.ENV: "{"},
                     {mcp_reload.ENV: "[]"}):
             self.assertIsNone(mcp_reload.take_handover(env, os.getpid()))
             self.assertNotIn(mcp_reload.ENV, env)
 
     def test_a_malformed_part_is_dropped_not_trusted(self):
-        got = mcp_reload.take_handover(self.env(told="x", client=5, mine=[1, "a"]), os.getpid())
-        self.assertEqual((got["told"], got["client"], got["mine"]), (None, None, ["a"]))
+        got = mcp_reload.take_handover(self.env(told="x", client=5), os.getpid())
+        self.assertEqual((got["told"], got["client"]), (None, None))
 
 
 class LineReaderTest(unittest.TestCase):
@@ -287,6 +317,38 @@ class LineReaderTest(unittest.TestCase):
         self.assertIs(mcp_reload.reader(text), text.buffer)
 
 
+class StandInTest(unittest.TestCase):
+    """A swapped process that cannot start keeps the connection and answers with the reason."""
+
+    def main(self, **patches):
+        import io
+
+        from sampan import cli
+        env = {mcp_reload.ENV: json.dumps({"v": 1, "pid": os.getpid(), "client": "claude-code", "told": {}, "from": "0.46.0"})}
+        text = req(1, "ping") + req(2, "tools/list") + req(3, "tools/call", {"name": "send", "arguments": {}}) + "junk\n" \
+            + '{"jsonrpc": "2.0", "method": "notifications/x"}\n'
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, env), mock.patch("sys.stdin", io.TextIOWrapper(io.BytesIO(text.encode()))), \
+                mock.patch("sys.stdout", out), mock.patch("sys.stderr", io.StringIO()), mock.patch.multiple("sampan.cli", **patches):
+            rc = cli.main(["mcp", "serve"])
+            self.assertNotIn(mcp_reload.ENV, os.environ)
+        return rc, [json.loads(x) for x in out.getvalue().splitlines()]
+
+    def check(self, rc, answers, why):
+        self.assertEqual(rc, 2)
+        self.assertEqual([a["id"] for a in answers], [1, 2, 3])
+        self.assertEqual(answers[0]["result"], {})
+        self.assertIn(why, answers[1]["error"]["message"])
+        self.assertTrue(answers[2]["result"]["isError"])
+        self.assertIn("Reconnect", answers[2]["result"]["content"][0]["text"])
+
+    def test_a_broken_config_a_failed_migration_and_a_crash(self):
+        from sampan.config import ConfigError
+        self.check(*self.main(load_config=mock.Mock(side_effect=ConfigError("壞設定"))), "壞設定")
+        self.check(*self.main(load_config=mock.Mock(), _dispatch=mock.Mock(return_value=2)), "資料升級")
+        self.check(*self.main(load_config=mock.Mock(), _dispatch=mock.Mock(side_effect=RuntimeError("bug"))), "bug")
+
+
 class ServerSideTest(unittest.TestCase):
     """The server's half: the marks, the refusal of a tool the old list did not mark, the notice after a swap."""
 
@@ -310,16 +372,16 @@ class ServerSideTest(unittest.TestCase):
         self.assertFalse(s.told_old)
 
     def test_after_a_swap_a_tool_the_old_list_did_not_mark_is_refused_until_the_client_lists_again(self):
-        hand = {"nonce": "n1", "client": "claude-code", "told": {"send": False, "new_session": True}, "mine": [], "from": "0.46.0"}
+        hand = {"client": "claude-code", "told": {"send": False, "new_session": True}, "from": "0.46.0"}
         s, _ = self.server(handover=hand)
-        self.assertEqual((s.nonce, s.client_name, s.told_old), ("n1", "claude-code", True))
+        self.assertEqual((s.client_name, s.told_old), ("claude-code", True))
         self.assertEqual(s._client_asks("send"), mcp_reload.STALE_LIST)
         self.assertIsNone(s._client_asks("new_session"))
         s._handle_line(req(1, "tools/list"))
         self.assertIsNone(s._client_asks("send"))
 
     def test_the_new_process_tells_the_client_the_list_may_have_changed(self):
-        hand = {"nonce": "n1", "client": "claude-code", "told": {}, "mine": [], "from": "0.46.0"}
+        hand = {"client": "claude-code", "told": {}, "from": "0.46.0"}
         s, out = self.server(handover=hand)
         s._log_swapped()
         self.assertEqual(json.loads(out[0]), {"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})

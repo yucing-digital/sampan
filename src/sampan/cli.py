@@ -794,6 +794,22 @@ def _set_repo_cmd(url):
     return 0
 
 
+def _serve_swapped(args):
+    """`mcp serve` right after it swapped to this version (0.46): the client is connected already, so whatever keeps it from
+    serving is answered on the connection instead of ending it."""
+    from . import mcp_reload
+    try:
+        rc = _dispatch(load_config(paths.config_path(), state_dir=paths.state_dir()), args)
+        if rc == 0:
+            return 0
+        reason = "資料升級沒有完成（看這個 MCP server 的 stderr，或跑 sampan doctor）"
+    except KeyboardInterrupt:
+        return 130
+    except Exception as e:  # noqa: BLE001  a broken config, a bug in the new version: say it, keep the connection
+        reason = f"{type(e).__name__}: {e}"
+    return mcp_reload.stand_in(sys.stdin, sys.stdout, reason)
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv[:2] == ["hook", "session-start"]:
@@ -834,6 +850,11 @@ def main(argv=None):
         except KeyboardInterrupt:
             out("\n已取消")
             return 130
+    if args.cmd == "mcp" and args.action == "serve":
+        from . import mcp_reload
+        args.handover = mcp_reload.take_handover(os.environ, os.getpid())  # before anything runs a child
+        if args.handover:
+            return _serve_swapped(args)
     try:
         cfg = load_config(paths.config_path(), state_dir=paths.state_dir())
     except ConfigError as e:
@@ -1302,14 +1323,13 @@ def _dispatch(cfg, args):
         caller = mcp_server.identify_caller(cfg, run, ppid)
         parent_agent = mcp_server.parent_is_agent(run, ppid)  # once: our parent does not change
         from . import mcp_reload
-        handover = mcp_reload.take_handover(os.environ, os.getpid())  # first, so no child ever inherits it
         proto = sys.stdout
         sys.stdout = sys.stderr  # stdout carries only protocol messages: anything printed by accident goes to stderr
         try:
             return mcp_server.serve(cfg, run, mcp_reload.reader(sys.stdin), proto, caller=caller,
                                     resolve=lambda: mcp_server.lookup_caller(cfg, run, ppid), parent_agent=parent_agent,
                                     start_of=lambda pid: procs.start_time(pid, run),
-                                    reload=mcp_reload.Reload(cfg, log=mcp_server._log), handover=handover)
+                                    reload=mcp_reload.Reload(cfg, log=mcp_server._log), handover=getattr(args, "handover", None))
         finally:
             sys.stdout = proto
     if cmd == "machine":

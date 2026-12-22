@@ -9,11 +9,14 @@ client sees no disconnect. What makes it safe:
   * a child process of the new version has to pass `sampan mcp reload-check` first (every module imports, the config and
     the registry read, nothing to migrate, the same handover format); a target that fails is not tried again until the
     install changes, and an older or equal version is never swapped to;
-  * the handover (SAMPAN_MCP_HANDOVER) carries the nonce, the client name and the tool marks the client was given; the new
-    process accepts it only when it names its own pid and removes it from the environment at once;
+  * the handover (SAMPAN_MCP_HANDOVER) carries only what `initialize` and tools/list told the old process: the client name and
+    the tool marks the client was given. Who the caller is, the config and the heartbeat are found again. The new process
+    accepts it only when it names its own pid, and removes it from the environment before it starts any child;
   * an acting tool the client was not told to ask about (a mark the old list did not carry) is refused until the client
     asks for the list again; the new process says the list changed (notifications/tools/list_changed).
-Whatever fails before the exec leaves the old process running, and every step is written to actions.log."""
+Whatever fails before the exec leaves the old process running. A new process that cannot start (a config that broke
+meanwhile) does not end: stand_in() keeps the connection and answers every call with the reason. The check's result, the
+swap and its end are written to actions.log."""
 import hashlib
 import json
 import os
@@ -32,6 +35,7 @@ LOOK_EVERY_S = 15  # how often the installed version is looked at
 SETTLE_S = 8  # the target version must have stayed the same, and the install untouched, this long
 JITTER_S = 20  # the sessions of one machine do not all swap in the same second
 CHECK_TIMEOUT_S = 60
+FRESH_S = 60  # a passed check older than this is run again before the swap (the config may have broken since)
 BACKOFF_S = 600  # a failed target is tried again after this, or when the install changed
 CLIENT = "claude-code"
 STALE_LIST = "這個連線拿到的工具清單沒有要求先問使用者（換版前的清單）；請在這個 session 輸入 /mcp、選 sampan、Reconnect"
@@ -91,12 +95,39 @@ def take_handover(environ, pid):
         data = json.loads(raw)
     except ValueError:
         return None
-    if not isinstance(data, dict) or data.get("v") != HANDOVER or data.get("pid") != pid or not isinstance(data.get("nonce"), str):
+    if not isinstance(data, dict) or data.get("v") != HANDOVER or data.get("pid") != pid:
         return None
     told = data.get("told")
-    return {"nonce": data["nonce"], "client": data.get("client") if isinstance(data.get("client"), str) else None,
-            "told": told if isinstance(told, dict) else None, "mine": [m for m in data.get("mine") or () if isinstance(m, str)],
-            "from": str(data.get("from") or "")}
+    return {"client": data.get("client") if isinstance(data.get("client"), str) else None,
+            "told": told if isinstance(told, dict) else None, "from": str(data.get("from") or "")}
+
+
+def stand_in(stdin, stdout, reason):
+    """Serve in place of a swapped process that could not start: the client's connection stays, and every request but ping
+    is answered with why, until stdin closes. Returns 2."""
+    text = f"sampan mcp 換版後起不來：{reason}。處理好之後，在這個 session 輸入 /mcp、選 sampan、Reconnect"
+    print(f"sampan mcp: {text}", file=sys.stderr, flush=True)
+    rd = reader(stdin)
+    while line := rd.readline():
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(msg, dict) or "id" not in msg or not isinstance(msg.get("method"), str):
+            continue
+        answer = {"jsonrpc": "2.0", "id": msg["id"]}
+        if msg["method"] == "ping":
+            answer["result"] = {}
+        elif msg["method"] == "tools/call":
+            answer["result"] = {"content": [{"type": "text", "text": text}], "isError": True}
+        else:
+            answer["error"] = {"code": -32603, "message": text}
+        try:
+            stdout.write(json.dumps(answer) + "\n")
+            stdout.flush()
+        except (OSError, ValueError):
+            break
+    return 2
 
 
 def check(cfg):
@@ -115,9 +146,12 @@ def check(cfg):
         except Exception as e:  # noqa: BLE001  whatever an import raises is a reason not to swap
             problems.append(f"{mod.name}: {type(e).__name__}: {e}")
     try:
-        from . import migrate, migrate_017, registry
+        from . import mcp_server, migrate, migrate_017, registry
+        mcp_server.tools_list(cfg.mcp_confirm)
         registry.load_rows(cfg.registry_path, codex_profile=cfg.codex.profile)
-        if migrate.needed(cfg) or (not migrate_017.reverted(cfg) and migrate_017.needed(cfg)):
+        if migrate_017.reverted(cfg):
+            problems.append(migrate_017.REVERTED_NOTE)  # mcp serve refuses to start then
+        elif migrate.needed(cfg) or migrate_017.needed(cfg):
             problems.append("資料要先遷移（跑一次 sampan 指令）")
     except Exception as e:  # noqa: BLE001
         problems.append(f"讀登記表或遷移狀態失敗：{type(e).__name__}: {e}")
@@ -145,8 +179,9 @@ class Reload:
         self.target = None  # (version, installed_at) of the target being waited for
         self.since = 0.0
         self.state = ""  # "" | "checking" | "ready" | "failed"
-        self.failed_at = None
+        self.failed_at = self.passed_at = None
         self._thread = None
+        self._result_lock = threading.Lock()  # target and state change together (main loop, check thread)
         self._said = set()
 
     # -- logging --------------------------------------------------------------------------------------------------
@@ -171,34 +206,43 @@ class Reload:
             return
         self.next_look = now + LOOK_EVERY_S
         if not self._allowed(server):
-            self.target, self.state = None, ""
+            self._aim(None)
             return
         target, at = self.version_fn(), self.installed_at()
-        if not self.booted or not target or target == "unknown" or not update.newer(self.booted, target):
-            self.target, self.state = None, ""
+        # clean releases only: a dev build after 0.46.0 calls itself 0.46.1.devN, which update.newer takes for 0.46.1
+        if not (update.clean_release(self.booted) and update.clean_release(target) and update.newer(self.booted, target)):
+            self._aim(None)
             return
         if self.target is None or self.target[0] != target:
-            self.target, self.since, self.state = (target, at), now, ""
+            self._aim((target, at))
+            self.since = now
             self.next_look = now + SETTLE_S  # look again after the settle time
             return
         if at != self.target[1]:  # the install was touched since: start waiting again
-            self.target, self.since, self.state = (target, at), now, ""
+            self._aim((target, at))
+            self.since = now
             self.next_look = now + SETTLE_S
             return
         if self.state == "failed":
             if now - self.failed_at < BACKOFF_S:
                 return
             self.state = ""
+        if self._thread is not None and self._thread.is_alive():
+            return  # one check at a time (also one of a target given up since)
         jitter = int(hashlib.sha256(server.nonce.encode()).hexdigest()[:4], 16) % JITTER_S
         if now - self.since < SETTLE_S + jitter or (at is not None and self.wall() - at < SETTLE_S):
             self.next_look = now + 2
             return
         if self.state == "":
-            self._start_check(target)
+            self._start_check()
             return
         if self.state == "ready":
             self.next_look = now + 2  # while it is busy, look again soon
             self._swap(server, target)
+
+    def _aim(self, target):
+        with self._result_lock:
+            self.target, self.state = target, ""
 
     def _allowed(self, server):
         caller = server.caller
@@ -212,21 +256,29 @@ class Reload:
 
     # -- the check of the new code (in a child, off the main thread) -------------------------------------------------
 
-    def _start_check(self, target):
+    def _start_check(self):
         self.state = "checking"
+        self._thread = threading.Thread(target=self._check, args=(self.target,), daemon=True, name="sampan-mcp-reload-check")
+        self._thread.start()
 
-        def work():
-            try:
-                reason = self.run_check(target)
-            except Exception as e:  # noqa: BLE001
-                reason = f"自檢沒跑成：{type(e).__name__}: {e}"
+    def _check(self, looked_at):
+        """looked_at: the self.target this check is for. tick makes a new one whenever the version or the install changes, so
+        a result that comes late counts for nothing."""
+        version = looked_at[0]
+        try:
+            reason = self.run_check(version)
+        except Exception as e:  # noqa: BLE001
+            reason = f"自檢沒跑成：{type(e).__name__}: {e}"
+        with self._result_lock:
+            if self.target is not looked_at:
+                return
             if reason:
                 self.failed_at, self.state = self.clock(), "failed"
-                self.say(f"不換到 {target}：{reason}（{BACKOFF_S // 60} 分鐘後或安裝有變動時再試；這個行程照舊）")
             else:
-                self.state = "ready"
-        self._thread = threading.Thread(target=work, daemon=True, name="sampan-mcp-reload-check")
-        self._thread.start()
+                self.passed_at, self.state = self.clock(), "ready"
+        if reason:
+            self.say(f"不換到 {version}：{reason}（這個行程照舊；每 {BACKOFF_S // 60} 分鐘或安裝有變動時再試，同樣的原因不再記）",
+                     once=(looked_at, reason))
 
     def _run_check(self, target):
         """None when the new code passes, else why not."""
@@ -256,10 +308,14 @@ class Reload:
         if not server.round_lock.acquire(blocking=False):
             return  # a watcher round is running
         try:
-            if not server.quiet() or server.mail_busy():
+            if server.mail_busy():
                 return
-            handover = {"v": HANDOVER, "pid": os.getpid(), "nonce": server.nonce, "client": server.client_name,
-                        "told": server.told, "mine": sorted(server.mine), "from": self.booted}
+            if self.clock() - self.passed_at > FRESH_S:  # it was busy for long: check again, then swap
+                self.state, self.next_look = "", 0.0
+                return
+            if not server.quiet():  # last: what arrives after this stays in the pipe for the new process
+                return
+            handover = {"v": HANDOVER, "pid": os.getpid(), "client": server.client_name, "told": server.told, "from": self.booted}
             env = dict(os.environ)
             env[ENV] = json.dumps(handover)
             self.say(f"換版 {self.booted} → {target}（pid {os.getpid()}，exec）")
@@ -268,6 +324,6 @@ class Reload:
             self.state = "swapped"  # only a test's exec_fn returns
         except OSError as e:
             self.failed_at, self.state = self.clock(), "failed"
-            self.say(f"exec 失敗（{type(e).__name__}: {e}）；這個行程照舊")
+            self.say(f"exec 失敗（{type(e).__name__}: {e}）；這個行程照舊", once=(target, str(e)))
         finally:
             server.round_lock.release()

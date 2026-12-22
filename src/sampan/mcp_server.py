@@ -503,8 +503,7 @@ class Server:
         self.told, self.told_old = None, False
         self.handed = handover
         if handover:
-            self.nonce, self.client_name, self.told, self.told_old = handover["nonce"], handover["client"], handover["told"], True
-            self.mine = set(handover["mine"])
+            self.client_name, self.told, self.told_old = handover["client"], handover["told"], True
 
     # --- transport -------------------------------------------------------------------------------------------
 
@@ -628,7 +627,7 @@ class Server:
             self._result(rid, {})
         elif method == "tools/list":
             tools = tools_list(self.cfg.mcp_confirm)
-            self.told, self.told_old = {t["name"]: "_meta" in t for t in tools}, False
+            self.told, self.told_old = {t["name"]: bool(t.get("_meta", {}).get(INTERACTION_META)) for t in tools}, False
             self._result(rid, {"tools": tools})
         elif method == "tools/call":
             name = params.get("name") if isinstance(params, dict) else None
