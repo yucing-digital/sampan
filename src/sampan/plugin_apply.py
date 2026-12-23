@@ -131,8 +131,15 @@ def apply_changes(cfg, run, out, pid, changes, *, new_source=None, stamp=now_sta
         cmds = _commands(pid, ch, pins.add_source(cfg, mkt, source) if ch.add_marketplace else source)
         env = prof.env(os.environ)
         err = pins.behind(cfg, read_state(prof), mkt, prof) if ch.install is True else None  # it would take another version
-        if ch.install is True and not err and (why := _loose(prof, pid)):
-            out(f"⚠ {ch.profile}：{short} 鎖了也沒用：{why}；裝的是它現在的最新版")
+        said = False  # the 鎖了也沒用 line: before the add when the marketplace is there, after it when this adds it
+
+        def say():
+            if ch.install is True and not err and not said and (why := _loose(prof, pid)):
+                out(f"⚠ {ch.profile}：{short} 鎖了也沒用：{why}；裝的是它現在的最新版")
+                return True
+            return said
+        if not ch.add_marketplace:
+            said = say()
         for c in cmds if not err else ():
             r = run(c, env=env, cwd=str(cfg.home))
             if r.returncode != 0:
@@ -142,6 +149,7 @@ def apply_changes(cfg, run, out, pid, changes, *, new_source=None, stamp=now_sta
                 err = pins.behind(cfg, read_state(prof), mkt, prof) or None  # the add itself may have landed off the pin
                 if err:
                     break
+                said = say()
         if err:
             failed[ch.profile] = err
             out(f"❌ {ch.profile}：{err}")
@@ -227,6 +235,7 @@ def apply_market(cfg, run, out, ask, name, changes, *, source, stamp=now_stamp):
             out(f"❌ {problem}；什麼都沒做")
             return Applied([], {}, None)
 
+    named = name is not None  # a new source learns its name from the add: it was added without a ref
     changed, failed, added = [], {}, []
     lost = False  # an add worked but its name could not be found
     for ch in changes:
@@ -248,9 +257,16 @@ def apply_market(cfg, run, out, ask, name, changes, *, source, stamp=now_stamp):
             if name is None:
                 lost = True
                 out("❌ 加入後找不到這個來源的名稱，設定檔沒改")
-        out(f"✔ {ch.profile}：已加入 {name or source}")
-        if name and (why := pins.behind(cfg, read_state(prof), name, prof)):  # its name was not known before the add
+        why = pins.behind(cfg, read_state(prof), name, prof) if name else ""
+        if why and not named:
             out(f"⚠ {ch.profile}：{why}")
+        elif why:  # the add landed off the pin (a branch)
+            failed[ch.profile] = why
+            changed.remove(ch.profile)
+            added.remove(ch.profile)
+            out(f"❌ {ch.profile}：已加入 {name}，但{why}；這個 profile 的設定檔沒改，用 sampan plugins sync 處理")
+            continue
+        out(f"✔ {ch.profile}：已加入 {name or source}")
 
     target = False  # False: no config edit; else the [marketplaces] value to set (None removes the line)
     listed = _markets(text) or {}

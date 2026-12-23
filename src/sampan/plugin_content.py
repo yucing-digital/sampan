@@ -9,6 +9,7 @@ import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
+from .config import is_commit
 from .pins import behind, clone_dir, clone_head, off_ref, ref_of
 
 IGNORED = frozenset({".git", ".in_use", ".orphaned_at", "__pycache__", "node_modules", ".DS_Store"})
@@ -37,8 +38,10 @@ def floating_source(source):
     catalog names no commit. A `ref` there may be a branch."""
     if isinstance(source, str) or not isinstance(source, dict):
         return ""
-    if isinstance(source.get("sha"), str) and source["sha"]:
+    if isinstance(source.get("sha"), str) and is_commit(source["sha"]):
         return ""
+    if source.get("sha"):
+        return f"本體在 {_plain(source.get('url') or source.get('repo') or '外部')}，目錄的 sha {_plain(source['sha'])} 不是 commit"
     where = source.get("url") or source.get("repo") or source.get("package") or source.get("source") or "外部"
     return f"本體在 {_plain(where)}，目錄" + (f"只寫了 ref {_plain(source['ref'])}" if source.get("ref") else "沒寫 commit")
 
@@ -77,10 +80,10 @@ def _tree(top, clone=None):
                 if clone is None or target.is_relative_to(top):
                     found[name] = os.readlink(e.path)
                 elif not target.is_relative_to(clone):
-                    raise ValueError(f"{name} 指到來源目錄外")
+                    raise ValueError(f"{_plain(name)} 指到來源目錄外")
                 elif target.is_dir():
                     if target in seen:
-                        raise ValueError(f"{name} 是循環的連結")
+                        raise ValueError(f"{_plain(name)} 是循環的連結")
                     walk(target, name + "/", seen | {target})
                 else:
                     found[name] = target
@@ -100,7 +103,7 @@ def _equal(want, have):
 
 def _names(names):
     names = sorted(names)
-    return "、".join(names[:3]) + (f" 等 {len(names)} 個" if len(names) > 3 else "")
+    return "、".join(_plain(n) for n in names[:3]) + (f" 等 {len(names)} 個" if len(names) > 3 else "")
 
 
 def compare(profile, state, pid):

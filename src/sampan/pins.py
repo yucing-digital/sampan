@@ -3,6 +3,7 @@
 Three places say where a marketplace is: [pins] (what the user wants), the profile's known_marketplaces.json (what Claude
 uses; here "known") and its settings.json extraKnownMarketplaces (here "declared"). Claude does not load the plugins of a
 marketplace whose known and declared sources differ, the ref included."""
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -208,7 +209,19 @@ def doctor_items(cfg, profile, state):
         elif ref and pin is None:
             out.append(("warn", f"{profile.name}：marketplace {name} 鎖在 {short(ref)}，但 [pins] 沒寫",
                         f"寫進 [pins]，或在一般終端機用 sampan plugins sync --unpin {name} 回到不鎖"))
+        if registered and ref and _auto_update(profile, name):
+            out.append(("warn", f"{profile.name}：marketplace {name} 鎖住了，但開著自動更新",
+                        "Claude 會自己更新鎖不住的 plugin（本體在別的 repo、或鎖的是 tag）；想鎖住就把它的 autoUpdate 關掉"))
     return out
+
+
+def _auto_update(profile, name):
+    """Whether Claude is told to update this marketplace by itself (the `autoUpdate` of its known entry)."""
+    try:
+        path = Path(profile.config_dir) / "plugins" / "known_marketplaces.json"
+        return json.loads(path.read_text())[name].get("autoUpdate") is True
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        return False
 
 
 def config_items(cfg):

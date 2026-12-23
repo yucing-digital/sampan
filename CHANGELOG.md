@@ -15,6 +15,15 @@ All notable changes to this project are documented here. The format follows
 - `sampan plugins sync --dry-run` shows "now → after" for each plugin, version and commit. It reads upstream with git (https and ssh only, no prompts, no checkout, 90 seconds at most); it still runs no `claude` and writes nothing in a profile.
 - `sampan plugins status` shows where sources are held. `sampan doctor` compares the config, both of Claude's files, the clone and the installed files, and names plugins that a pin does not hold because they live in another repo without a commit in the catalog; sync leaves those alone unless named with `--only`.
 
+### Fixed (second review)
+- File names and shas that come from a marketplace are cleaned of control characters before they are printed (sync errors, doctor).
+- The git commands that read upstream run in a folder of their own, not in the caller's repository, and keep `GIT_CEILING_DIRECTORIES`.
+- A catalog's `sha` that is not a commit (a branch name) no longer counts as holding the plugin.
+- A screen add that lands off the pin (a branch) is shown as failed and does not write the config; a first install says 「鎖了也沒用」 after the add as well.
+- `"extraKnownMarketplaces": null` in `settings.json` is taken as none, as 0.47 did.
+- The note after a move says that `autoUpdate` was cleared and that holding a source with it on lets Claude update the plugins a pin cannot hold; `doctor` warns about it.
+- Known limits are listed in `docs/en/reference.md`, "`[pins]`".
+
 ### Changed
 - The plugin screen adds a source where `[pins]` holds it, and does not install or update from a source that a sync still has to move.
 

@@ -106,7 +106,7 @@ class Claude:
         if repo is None:
             return cp(1, "", "repository not found")
         settings = self.load(d / "settings.json")
-        declared = settings.get("extraKnownMarketplaces", {}).get(repo.name)
+        declared = (settings.get("extraKnownMarketplaces") or {}).get(repo.name)
         if declared is not None and declared.get("source") != src:
             return cp(1, "", f'Cannot add marketplace "{repo.name}": its source doesn\'t match its extraKnownMarketplaces entry')
         if repo.resolve(src.get("ref")) is None:
@@ -114,13 +114,13 @@ class Claude:
         self.clone(d, repo, src.get("ref"))  # the order measured: clone, known, declaration
         self.save(d / "plugins/known_marketplaces.json", {**self.known(d), repo.name: {"source": src}})
         if declared is None:
-            settings.setdefault("extraKnownMarketplaces", {})[repo.name] = {"source": src}
+            settings["extraKnownMarketplaces"] = {**(settings.get("extraKnownMarketplaces") or {}), repo.name: {"source": src}}
             self.save(d / "settings.json", settings)
         return cp()
 
     def usable(self, d, name):
         known = self.known(d).get(name)
-        declared = self.load(d / "settings.json").get("extraKnownMarketplaces", {}).get(name)
+        declared = (self.load(d / "settings.json").get("extraKnownMarketplaces") or {}).get(name)
         return known if known and (declared is None or declared.get("source") == known["source"]) else None
 
     def do_marketplace_update(self, d, name):
@@ -133,7 +133,7 @@ class Claude:
     def do_marketplace_remove(self, d, name):
         self.save(d / "plugins/known_marketplaces.json", {k: v for k, v in self.known(d).items() if k != name})
         settings = self.load(d / "settings.json")
-        settings.get("extraKnownMarketplaces", {}).pop(name, None)
+        (settings.get("extraKnownMarketplaces") or {}).pop(name, None)
         self.save(d / "settings.json", settings)
         return cp()
 

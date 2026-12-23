@@ -18,7 +18,7 @@ ONE = 15  # seconds for one git command
 TOTAL = 90  # seconds for all of them in one sync
 BIGGEST = 5_000_000  # bytes of a JSON file that is read
 _REPO_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-              "GIT_NAMESPACE", "GIT_COMMON_DIR", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM")
+              "GIT_NAMESPACE", "GIT_COMMON_DIR", "GIT_DISCOVERY_ACROSS_FILESYSTEM")
 _CONTROL_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]+")
 _DOWN_RE = re.compile(r"could not resolve host|failed to connect|couldn't connect|connection (?:refused|timed out|reset)"
                       r"|operation timed out|network is unreachable|no route to host", re.I)
@@ -98,7 +98,7 @@ class Upstream:
             env.pop(k, None)
         env.setdefault("GIT_SSH_COMMAND", "ssh -oBatchMode=yes")
         try:
-            r = self.run(["git", "-c", "core.hooksPath=/dev/null", *args], env=env, timeout=min(ONE, left))
+            r = self.run(["git", "-c", "core.hooksPath=/dev/null", *args], env=env, cwd=self._cwd(), timeout=min(ONE, left))
         except ValueError:  # not text
             return None, "內容不是文字"
         if r.returncode == 0:
@@ -108,6 +108,13 @@ class Upstream:
             self.down[host] = f"連不上 {clean(host, 60)}"
             why = self.down[host]
         return None, why
+
+    def _cwd(self):
+        """Where git runs: an empty folder of ours, never the caller's repository (its .git/config, with credential
+        helpers and url rewrites, would apply)."""
+        if self.folder is None:
+            self.folder = tempfile.TemporaryDirectory(prefix="sampan-upstream-")
+        return self.folder.name
 
     def ls_remote(self, url):
         """({"HEAD" / "refs/tags/x" / "refs/tags/x^{}" / "refs/heads/x": commit}, "") or ({}, why)."""
@@ -144,9 +151,7 @@ class Upstream:
 
     def _repo(self, url):
         if url not in self.repos:
-            if self.folder is None:
-                self.folder = tempfile.TemporaryDirectory(prefix="sampan-upstream-")
-            path = str(Path(self.folder.name) / str(len(self.repos)))
+            path = str(Path(self._cwd()) / str(len(self.repos)))
             self._ask(["init", "-q", "--bare", "--template=", path], url)
             for key, value in (("url", url), ("promisor", "true"), ("partialclonefilter", "blob:none")):
                 self._ask(["-C", path, "config", f"remote.o.{key}", value], url)

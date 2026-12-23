@@ -590,3 +590,59 @@ class ScreenTest(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewTwoTest(Base):
+    """What the second review (dispatch dd54) found."""
+
+    def test_names_from_upstream_are_cleaned(self):
+        from sampan.plugin_content import _names, floating_source
+        bad = "a\x1b[2K\x1b[1A\x1b]0;x\x07b.md"
+        for text in (_names([bad]), floating_source({"url": bad}), floating_source({"url": "https://h/x", "sha": bad})):
+            self.assertNotIn("\x1b", text)
+            self.assertNotIn("\x07", text)
+
+    def test_a_sha_that_is_not_a_commit_holds_nothing(self):
+        from sampan.plugin_content import floating_source
+        self.assertIn("不是 commit", floating_source({"source": "url", "url": "https://h/x", "sha": "main"}))
+        self.assertEqual(floating_source({"source": "url", "url": "https://h/x", "sha": sha("p")}), "")
+
+    def test_git_does_not_run_in_the_callers_folder(self):
+        import os
+
+        from sampan.upstream import Upstream
+        run = FakeRunner(strict=True).on(["git"], cp(0, ""))
+        with mock.patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": "/keep"}):
+            with Upstream(run) as up:
+                up.ls_remote("https://github.com/o/r")
+                up._ask(["init", "-q", "--bare", "--template=", str(Path(up._cwd()) / "x")], "https://github.com/o/r")
+            for c in run.calls:
+                self.assertTrue(str(c["cwd"]).split("sampan-upstream-")[0] != str(c["cwd"]) and c["cwd"] != os.getcwd())
+                self.assertEqual(c["env"].get("GIT_CEILING_DIRECTORIES"), "/keep")
+
+    def test_a_null_declaration_list_is_taken_as_none(self):
+        self.work.mkdir(parents=True, exist_ok=True)
+        (self.work / "settings.json").write_text('{"extraKnownMarketplaces": null}')
+        self.assertEqual(self.sync(), 0)
+        self.pins(my_plugins=OLD)
+        self.assertEqual(self.sync(), 0)
+        self.assertEqual(self.refs()[0], OLD)
+
+    def test_doctor_warns_about_auto_update_on_a_held_marketplace(self):
+        from sampan import pins
+        self.pins(my_plugins=OLD)
+        self.sync()
+        known = self.work / "plugins" / "known_marketplaces.json"
+        data = json.loads(known.read_text())
+        data[M]["autoUpdate"] = True
+        known.write_text(json.dumps(data))
+        items = pins.doctor_items(self.cfg, self.cfg.profiles["work"], self.state())
+        self.assertTrue([i for i in items if i[0] == "warn" and "自動更新" in i[1]])
+
+    def test_a_branch_pin_on_a_new_source_fails_the_add(self):
+        from sampan import pins as pins_mod
+        self.pins(my_plugins="main")
+        with mock.patch.object(pins_mod, "off_ref", return_value="main 是分支，內容會變，不算鎖住；請改成 tag 或 commit"):
+            res = apply_market(self.cfg, self.run_, self.out.append, lambda _p: "", M, [MarketChange("work", True, ())], source=REPO)
+        self.assertEqual(list(res.failed), ["work"])
+        self.assertIn("❌", self.text())

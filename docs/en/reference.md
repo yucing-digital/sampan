@@ -58,6 +58,14 @@ other-plugins = "v1.2.0"                                       # or a tag; upstr
 
 A held source does not tell you about new versions or security fixes upstream: look from time to time.
 
+**Known limits**:
+
+- For a source held at a tag, a sync interrupted after it moved the clone but before the registration changed is not seen: only commits are compared. Running sync again repairs it.
+- A sync killed with `kill -9` may leave a truncated backup file, and writes are not fsynced; the backup is only an extra, the original is still written atomically.
+- `doctor` walks the whole install folder of a plugin when it compares files; a path changed to point somewhere huge makes it slow.
+- When a held source has Claude's `autoUpdate` on, Claude updates the plugins a pin does not hold (living in another repo, or held at a tag) by itself; `doctor` warns about it.
+- **Removing a source lets go of it too**: an agent can edit the config, or `--prune` a source and add it again, and so loosen a pin indirectly. `--unpin` closes only the direct way; editing the config and the values of `[pins]` is a person's decision, and AGENTS.md forbids an agent doing it.
+
 ### `[limits]` (0.28)
 
 | Key | Default | Meaning |

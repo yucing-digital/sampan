@@ -37,8 +37,10 @@ class Settings:
             data = json.loads(raw)
         except ValueError:
             raise ValueError(f"{self.path} 不是合法的 JSON") from None
-        if not isinstance(data, dict) or not isinstance(data.get(KEY, {}), dict):
+        if not isinstance(data, dict) or not isinstance(data.get(KEY) or {}, dict):  # null, as 0.47 took it, is none
             raise ValueError(f"{self.path} 的 {KEY} 格式不認得")
+        if data.get(KEY) is None and KEY in data:
+            data[KEY] = {}
         return raw, data
 
     def edit(self, change):
@@ -72,7 +74,8 @@ class Settings:
         return (entry[0], *done) if done else None
 
     def put_back(self, name, taken):
-        """Undo take_out: the very bytes when nobody wrote since, else only the entry. An entry that is there is left."""
+        """Undo take_out: the very bytes when nobody wrote since, else only the entry. An entry that is there and holds the
+        same ref is left; one that holds another ref (a failed add wrote it) is replaced."""
         entry, before, written = taken
         try:
             if self.path.read_bytes() == written:
@@ -176,7 +179,8 @@ def move(cfg, profile, name, decision, settings, claude, note):
         return f"marketplace {name} 已換到 {short(decision.ref)}，但 settings.json 的宣告沒寫進去（{e}），請再跑一次 sync"
     note(f"  來源 {name}：{short(before[1])} → {short(decision.ref)}" + (f"（備份 {settings.backup}）" if settings.backup else ""))
     if isinstance(old.get("autoUpdate"), bool) and "autoUpdate" not in _known(profile, name):
-        note(f"  ⚠ {name} 原本有設定自動更新（{'開' if old['autoUpdate'] else '關'}），重新加入後要自己再設一次")
+        note(f"  ⚠ {name} 原本有設定自動更新（{'開' if old['autoUpdate'] else '關'}），重新加入後被清掉了。"
+             "鎖住的來源開自動更新時，Claude 會去更新鎖不住的 plugin（本體在別的 repo、或鎖的是 tag），想鎖住就讓它保持關著")
     return ""
 
 

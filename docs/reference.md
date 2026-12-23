@@ -58,6 +58,14 @@ other-plugins = "v1.2.0"                                       # 或 tag；tag �
 
 鎖住後不會知道上游有新版或安全修正，要自己定期看。
 
+**已知限制**：
+
+- 鎖在 tag 的來源，如果 sync 在搬 clone 後被中斷、登記還沒改，sampan 只比 commit，偵測不到；再跑一次 sync 會修好。
+- sync 被 `kill -9` 殺掉時，備份檔可能是截斷的，寫入也沒有 fsync；備份只是附帶的保險，原檔照原子寫入。
+- `doctor` 比對檔案時會走完整個 plugin 安裝資料夾，路徑被改到很大的地方時會很慢。
+- 鎖住的來源如果開著 Claude 的 `autoUpdate`，Claude 會自己更新鎖不住的 plugin（本體在別的 repo、或鎖的是 tag）；`doctor` 會警告。
+- **移除來源也等於放開**：agent 可以改設定檔、`--prune` 移除來源再重新加入，間接放開鎖。`--unpin` 只擋直接的路徑；改設定檔和 `[pins]` 的值是人的決定，AGENTS.md 禁止 agent 這樣做。
+
 ### `[limits]`（0.28）
 
 | 鍵 | 預設 | 說明 |
